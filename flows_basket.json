@@ -1,0 +1,16 @@
+{
+  "_comment": "US-listed GICS sector ETFs for the flows tab. Picked from ETFIQ net assets on 2026-12-02 (fund pages): Tech VGT $145.1bn (31 Oct), XLK $110.1bn, IYW $22.0bn, IGM $9.9bn. FTEC is not in ETFIQ. Financials XLF $53.6bn, VFH $13.3bn, IYF $3.8bn, FNCL $2.3bn. Health XLV $47.4bn, VHT $20.8bn, IYH $4.6bn, FHLC $4.0bn. Energy XLE $39.2bn, VDE $11.9bn, FENY $2.4bn, IYE $1.7bn. Industrials XLI $30.4bn, VIS $7.7bn, FIDU $2.3bn, IYJ $1.8bn. Discretionary XLY $23.1bn, VCR $5.9bn, FDIS $1.6bn, IYC $1.5bn. Staples XLP $16.1bn, VDC $8.1bn, FSTA $1.5bn, IYK $1.4bn. Utilities XLU $23.3bn, VPU $8.2bn, FUTY $2.1bn, IDU $1.4bn. Materials XLB $8.0bn, VAW $3.0bn, IYM $0.91bn, FMAT $0.60bn. Real estate VNQ $37.6bn, SCHH $11.2bn (31 Aug), XLRE $8.3bn, USRT $4.1bn, IYR $4.1bn. Comm services XLC $22.5bn, VOX $5.4bn, FCOM $1.5bn. Industry slices (XBI, KRE, XOP, ITA, XME) are not the sector book. IXP is global and IYZ is legacy telecom, both about $0.5bn, so they stay out; XLC is the daily comm-services print. Vanguard, Fidelity and Schwab are monthly N-PORT in ETFIQ. SPDR and iShares here have daily history back to 2019. price is the ETF whose total return is the sector PX 1M (XLRE for real estate).",
+  "sectors": [
+    {"id": "XLK", "label": "Technology", "short": "TECH", "price": "XLK", "etfs": ["VGT", "XLK", "IYW", "IGM"]},
+    {"id": "XLF", "label": "Financials", "short": "FIN", "price": "XLF", "etfs": ["XLF", "VFH", "IYF", "FNCL"]},
+    {"id": "XLV", "label": "Health Care", "short": "HLTH", "price": "XLV", "etfs": ["XLV", "VHT", "IYH", "FHLC"]},
+    {"id": "XLE", "label": "Energy", "short": "ENRG", "price": "XLE", "etfs": ["XLE", "VDE", "FENY", "IYE"]},
+    {"id": "XLI", "label": "Industrials", "short": "INDU", "price": "XLI", "etfs": ["XLI", "VIS", "FIDU", "IYJ"]},
+    {"id": "XLY", "label": "Cons Disc", "short": "DISC", "price": "XLY", "etfs": ["XLY", "VCR", "FDIS", "IYC"]},
+    {"id": "XLP", "label": "Staples", "short": "STAP", "price": "XLP", "etfs": ["XLP", "VDC", "FSTA", "IYK"]},
+    {"id": "XLU", "label": "Utilities", "short": "UTIL", "price": "XLU", "etfs": ["XLU", "VPU", "FUTY", "IDU"]},
+    {"id": "XLB", "label": "Materials", "short": "MATL", "price": "XLB", "etfs": ["XLB", "VAW", "IYM", "FMAT"]},
+    {"id": "XLRE", "label": "Real Estate", "short": "RE", "price": "XLRE", "etfs": ["VNQ", "SCHH", "XLRE", "USRT", "IYR"]},
+    {"id": "XLC", "label": "Comm Svcs", "short": "COMM", "price": "XLC", "etfs": ["XLC", "VOX", "FCOM"]}
+  ]
+}

@@ -40,14 +40,27 @@
       "id": "global",
       "label": "GLOBAL",
       "column": 1,
-      "session": "us_cash",
+      "session": "global",
+      "note": "INDEX",
       "instruments": [
-        { "id": "EFA", "name": "EAFE", "symbol": "EFA" },
-        { "id": "EEM", "name": "EM", "symbol": "EEM" },
-        { "id": "FXI", "name": "China", "symbol": "FXI" },
-        { "id": "EWJ", "name": "Japan", "symbol": "EWJ" },
-        { "id": "EWG", "name": "Germany", "symbol": "EWG" },
-        { "id": "INDA", "name": "India", "symbol": "INDA" }
+        { "id": "NKY", "name": "Nikkei 225", "symbol": "^N225", "decimals": 1 },
+        { "id": "KOSPI", "name": "KOSPI", "symbol": "^KS11", "decimals": 2 },
+        { "id": "HSI", "name": "Hang Seng", "symbol": "^HSI", "decimals": 1 },
+        { "id": "HSCE", "name": "HSCEI", "symbol": "^HSCE", "decimals": 1 },
+        { "id": "SHCOMP", "name": "Shanghai", "symbol": "000001.SS", "decimals": 2 },
+        { "id": "TWII", "name": "TAIEX", "symbol": "^TWII", "decimals": 1 },
+        { "id": "NIFTY", "name": "Nifty 50", "symbol": "^NSEI", "decimals": 2 },
+        { "id": "ASX", "name": "ASX 200", "symbol": "^AXJO", "decimals": 1 },
+        { "id": "SX5E", "name": "Euro Stoxx 50", "symbol": "^STOXX50E", "decimals": 2 },
+        { "id": "DAX", "name": "DAX", "symbol": "^GDAXI", "decimals": 1 },
+        { "id": "UKX", "name": "FTSE 100", "symbol": "^FTSE", "decimals": 1 },
+        { "id": "CAC", "name": "CAC 40", "symbol": "^FCHI", "decimals": 1 },
+        { "id": "SMI", "name": "SMI", "symbol": "^SSMI", "decimals": 1 },
+        { "id": "TSX", "name": "TSX", "symbol": "^GSPTSE", "decimals": 1 },
+        { "id": "IBOV", "name": "Bovespa", "symbol": "^BVSP", "decimals": 0 },
+        { "id": "STI", "name": "STI", "symbol": "^STI", "decimals": 2 },
+        { "id": "EEM", "name": "EM ETF", "symbol": "EEM", "decimals": 2 },
+        { "id": "ACWX", "name": "ACWI xUS", "symbol": "ACWX", "decimals": 2 }
       ]
     },
     {
@@ -138,36 +151,8 @@
         { "id": "BTC", "name": "Bitcoin", "symbol": "BTC-USD", "decimals": 0, "coingecko": "bitcoin" },
         { "id": "ETH", "name": "Ethereum", "symbol": "ETH-USD", "decimals": 1, "coingecko": "ethereum" },
         { "id": "SOL", "name": "Solana", "symbol": "SOL-USD", "decimals": 2, "coingecko": "solana" },
-        { "id": "IBIT", "name": "Bitcoin ETF", "symbol": "IBIT", "decimals": 2, "session": "us_cash" },
-        { "id": "ETHA", "name": "Ether ETF", "symbol": "ETHA", "decimals": 2, "session": "us_cash" }
+        { "id": "HYPE", "name": "Hyperliquid", "symbol": "HYPE32196-USD", "decimals": 2, "coingecko": "hyperliquid" }
       ]
-    }
-  ],
-  "credit": [
-    { "id": "ORCL", "name": "Oracle", "source": "basisline", "slug": "orcl", "metric": "Bond-implied 5Y CDS" },
-    { "id": "META", "name": "Meta", "source": "basisline", "slug": "meta", "metric": "Bond-implied 5Y CDS" },
-    { "id": "GOOGL", "name": "Alphabet", "source": "basisline", "slug": "googl", "metric": "Bond-implied 5Y CDS" },
-    { "id": "AMZN", "name": "Amazon", "source": "basisline", "slug": "amzn", "metric": "Bond-implied 5Y CDS" },
-    { "id": "MSFT", "name": "Microsoft", "source": "basisline", "slug": "msft", "metric": "Bond-implied 5Y CDS" },
-    {
-      "id": "CRWV",
-      "name": "CoreWeave",
-      "source": "atlantis",
-      "cusip": "21873SAB4",
-      "coupon": "9.25%",
-      "maturity": "'30",
-      "fallbacks": [
-        { "cusip": "21873SAC2", "coupon": "9.00%", "maturity": "'31" },
-        { "cusip": "21873SAG3", "coupon": "9.75%", "maturity": "'31" }
-      ]
-    },
-    {
-      "id": "SBG",
-      "name": "SoftBank Group",
-      "source": "atlantis",
-      "cusip": "J7600PAB9",
-      "coupon": "9.25%",
-      "maturity": "'32"
     }
   ]
 }

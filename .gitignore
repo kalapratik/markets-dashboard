@@ -2,3 +2,5 @@ __pycache__/
 *.pyc
 .DS_Store
 site/data/markets.json.tmp
+site/data/*.json.tmp
+scripts/.cache/

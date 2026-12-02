@@ -10,9 +10,17 @@
 </head>
 <body>
   <header id="top"></header>
-  <section id="strip" hidden></section>
-  <main id="grid"></main>
-  <section id="credit" hidden></section>
+  <nav id="tabs">
+    <a href="#main" data-tab="main" class="on">MAIN</a>
+    <a href="#dram" data-tab="dram">DRAM</a>
+    <a href="#flows" data-tab="flows">ETF FLOWS</a>
+  </nav>
+  <div id="view-main">
+    <section id="strip" hidden></section>
+    <main id="grid"></main>
+  </div>
+  <div id="view-dram" hidden></div>
+  <div id="view-flows" hidden></div>
   <footer id="foot"></footer>
   <script src="app.js"></script>
 </body>

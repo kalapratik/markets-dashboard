@@ -1,8 +1,8 @@
 # Markets
 
-EOD desk for US equities, sectors, global ETFs, rates and credit, FX, commodities, and crypto. Prior-session closes, not a live feed. Static site on GitHub Pages. No API keys, no server, no paid data.
+EOD desk for US equities, sectors, global indices, rates, FX, commodities, and crypto, plus DRAM holdings and US sector ETF creations. Prior-session closes, not a live feed. Static site on GitHub Pages. No API keys, no server, no paid data.
 
-The page reads `site/data/markets.json`. A scheduled workflow rewrites that file after the US cash close and commits it. The ticker list lives in one file: [`universe.json`](universe.json).
+Tabs are hash links: Main (`#main`), DRAM (`#dram`), ETF Flows (`#flows`). The page reads `site/data/markets.json` on load. DRAM and flows load the first time that tab opens. A scheduled workflow rewrites the three files after the US cash close and commits them. The ticker list lives in [`universe.json`](universe.json). The sector flow basket lives in [`flows_basket.json`](flows_basket.json).
 
 Published site: <https://kalapratik.github.io/markets-dashboard/>
 
@@ -12,7 +12,7 @@ Do these two clicks or the workflows cannot publish or commit.
 
 1. **Pages.** Repo **Settings → Pages → Build and deployment → Source: GitHub Actions**. Save. The deploy workflow publishes the `site/` directory. After the first successful run the site is at <https://kalapratik.github.io/markets-dashboard/>. If the first run fails because Pages was still off, use **Actions → Deploy GitHub Pages → Run workflow** once the source is set.
 
-2. **Actions write.** Repo **Settings → Actions → General → Workflow permissions → Read and write permissions**. Save. The refresh job commits `site/data/markets.json` as `github-actions[bot]`. The workflow file already requests `contents: write`; this setting is what lets that request through. Leave the default branch unprotected, or allow that bot to push to `main`. A protected `main` with no bypass will reject the data commit.
+2. **Actions write.** Repo **Settings → Actions → General → Workflow permissions → Read and write permissions**. Save. The refresh job commits `site/data/markets.json`, `site/data/dram.json`, and `site/data/flows.json` as `github-actions[bot]`. The workflow file already requests `contents: write`; this setting is what lets that request through. Leave the default branch unprotected, or allow that bot to push to `main`. A protected `main` with no bypass will reject the data commit.
 
 Actions themselves are on by default. The snapshot already in the repo is enough for the first deploy. You do not have to wait for the cron.
 
@@ -20,11 +20,9 @@ To refresh immediately: **Actions → Refresh market data → Run workflow** (br
 
 ## Schedule
 
-`Refresh market data` runs weekdays at 22:30 UTC (5:30pm ET in winter, 6:30pm ET in summer), plus any manual run. It fetches, commits when the JSON changed, then deploys that commit to Pages. A push from the workflow token does not start the `push` trigger on `Deploy GitHub Pages`, so the refresh workflow calls the deploy itself. A normal push to `main` still starts `Deploy GitHub Pages` on its own.
+`Refresh market data` runs weekdays at 22:30 UTC (5:30pm ET in winter, 6:30pm ET in summer), plus any manual run. It fetches, commits when a data file changed, then deploys that commit to Pages. A push from the workflow token does not start the `push` trigger on `Deploy GitHub Pages`, so the refresh workflow calls the deploy itself. A normal push to `main` still starts `Deploy GitHub Pages` on its own.
 
-If Yahoo or Treasury is down and fewer than 60% of the names succeed, the script exits without touching the file, so the site keeps the last good snapshot. Re-run the workflow later. Names that failed on a successful run show in the page footer.
-
-The same run writes `site/data/credit.json` for the AI / neocloud credit box. A credit source failing does not fail the equity snapshot, and a credit run that prices nothing leaves the previous credit file in place. Basisline bond-implied 5Y CDS needs no key. Atlantis z-spreads, prices, and YTM use the free tier at 100 calls/hour per IP with no key. If that IP cap is hit, put a free Atlantis key in the repo secret `ATLANTIS_API_KEY` (Atlantis Data Solutions, [atlantisdatasolutions.com/api](https://atlantisdatasolutions.com/api), header `X-API-Key`). Without it, a failed bond row shows `—`, or the last stored print if one exists. The box has to say `Bond data: Atlantis`.
+Each file is independent. The markets fetch still refuses to replace `site/data/markets.json` when fewer than 60% of names price. DRAM leaves `site/data/dram.json` in place when the holdings file cannot be read. Flows leaves `site/data/flows.json` in place when the basket cannot be read. One of those failing does not stop the others. Names that failed on a successful markets run show in the page footer.
 
 ## Add a ticker
 
@@ -36,7 +34,9 @@ US-listed price, ETF, future, FX pair, or crypto print on Yahoo:
 { "id": "XBI", "name": "Biotech", "symbol": "XBI" }
 ```
 
-`id` is what the desk shows. `symbol` is the Yahoo ticker (`^VIX`, `EURUSD=X`, `GC=F`, `BTC-USD`, `DX-Y.NYB`). Optional `decimals` (default 2). Optional `coingecko` id (`bitcoin`, `ethereum`, `solana`) is used only if Yahoo fails for that row.
+`id` is what the desk shows. `symbol` is the Yahoo ticker (`^VIX`, `EURUSD=X`, `GC=F`, `BTC-USD`, `DX-Y.NYB`). Optional `decimals` (default 2). Optional `coingecko` id (`bitcoin`, `ethereum`, `solana`, `hyperliquid`) is used only if Yahoo fails for that row. HYPE is Yahoo `HYPE32196-USD`.
+
+Global indices use the same Yahoo chart endpoint (`^KS11`, `^N225`, `^HSI`, `000001.SS`, `^TWII`, `^NSEI`, `^AXJO`, `^STOXX50E`, `^GDAXI`, `^FTSE`, `^FCHI`). The group `session` is `global`, so a finished Asian session is not dropped as a partial US print. The as-of anchor is still SPY, and a bar after that session is ignored. A row whose own print date differs from the US session is marked on the row. Index rows are price levels. EEM and ACWX are ETF total-return proxies for MSCI EM and MSCI ACWI ex-US; those index series are not on the keyless Yahoo chart. TOPIX (`^TOPX`, `^TPX`, `^TOPIX`) returns 404. CSI 300 (`000300.SS`) returns a quote and no daily history, so the China cash index on the desk is the Shanghai Composite.
 
 A Treasury yield (changes print in basis points, not percent):
 
@@ -51,11 +51,19 @@ USD/CNH is the one pair Yahoo does not publish as a daily history (the chart is 
 Commit to `main` (or run the refresh workflow). The next fetch picks the new name up. Locally:
 
 ```bash
-python3 scripts/fetch_markets.py
+python3 scripts/refresh.py
 python3 -m http.server -d site 8000
 ```
 
-Open `http://127.0.0.1:8000`. The fetch script is stdlib only.
+`refresh.py` runs the three fetchers. One of them can be run alone: `scripts/fetch_markets.py`, `scripts/fetch_dram.py`, `scripts/fetch_flows.py`. Open `http://127.0.0.1:8000`. The fetch scripts are stdlib only. ETF flow responses cache for 18 hours under `scripts/.cache/etfiq` (gitignored). `fetch_flows.py --no-cache` ignores that cache.
+
+## DRAM
+
+The DRAM tab is the Roundhill Memory ETF (Cboe BZX). The nightly job reads Roundhill's daily Filepoint holdings CSV, keeps the DRAM account, and lists every line by weight. Listed equities are priced on Yahoo. Korea, Taiwan, Japan, Hong Kong, Shanghai, and Shenzhen map to `.KS`, `.TW`, `.T`, `.HK`, `.SS`, and `.SZ`. Returns are in the local listing currency. Cash, T-bills, total-return swaps, money-market funds, and FX lines are labeled and left unpriced. The holdings as-of date is the session whose US close matches the file's prices, and the page keeps showing that date if a later file cannot be read.
+
+## ETF flows
+
+The ETF Flows tab sums creations and redemptions for the sector basket in [`flows_basket.json`](flows_basket.json). ETFIQ publishes the keyless files at `https://etfiq.com/data/flows/funds/{ticker}.json`. Flow is the change in shares outstanding times the prior session NAV. A print dated D was struck on D-1. A print that covers more than one session is not labeled 1D. Vanguard, Fidelity, and Schwab sector funds in this basket are monthly N-PORT only; those months stay on the ETF row (marked N) and stay out of the daily sector sum. A window that omits a basket member is marked †. The licence requires attribution and a link: <https://etfiq.com/license/>.
 
 ## What the columns are
 
@@ -83,6 +91,8 @@ ETF returns use Yahoo adjusted closes. Futures are the front-month Yahoo series 
 - FRED graph CSV (`DGS2`, `DGS10`, `DGS30`), no key, fallback only
 - CoinGecko market chart, no key, crypto fallback only
 - CME `CNH=F` via Yahoo, only if the USD/CNH spot file fails
+- Roundhill daily Filepoint holdings CSV, for the DRAM account
+- ETFIQ computed fund flows, no key, with attribution: [ETFIQ](https://etfiq.com/flows/)
 
 Stooq was checked and rejected: it returns a bot wall instead of a CSV.
 

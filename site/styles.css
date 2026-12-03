@@ -359,6 +359,13 @@ td.flow .pct { font-size: 10px; }
 
 .mark { color: var(--amber); }
 
+.via {
+  margin-left: 6px;
+  color: var(--faint);
+  font-size: 9px;
+  letter-spacing: 0.06em;
+}
+
 .ccy, .kind {
   margin-left: 6px;
   color: var(--amber);

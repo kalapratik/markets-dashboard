@@ -5,9 +5,11 @@ The issuer posts one daily Filepoint CSV for every Roundhill fund:
 
     https://www.roundhillinvestments.com/assets/data/FilepointRoundhill.40RU.RU_Holdings_MMDDYYYY.csv
 
-This script keeps the DRAM account, every line, sorted by weight. Listed
-equities are priced on Yahoo in the local listing currency. Cash, bills,
-swaps, money-market funds and FX are labeled and left unpriced.
+This script keeps the DRAM account. Total-return swaps are restated as the
+underlying stock and merged with a direct holding of that name, weights
+added. T-bills are dropped. Listed equities are priced on Yahoo in the local
+listing currency. Money-market funds, FX, and cash stay unpriced, under the
+equities. An unmapped swap is kept and logged.
 
 A missing or unreadable holdings file leaves site/data/dram.json in place.
 """
@@ -61,6 +63,15 @@ SUFFIX = {
     "HK": (".HK", "HKD", 4),
 }
 DECIMALS = {"KRW": 0, "JPY": 0, "TWD": 2, "CNY": 2, "HKD": 2, "USD": 2}
+# Filepoint names swaps by CUSIP or SEDOL. First matching key wins.
+SWAP_UNDERLYINGS = (
+    {"keys": ("MICRON", "595112103"), "id": "MU", "name": "Micron Technology", "symbol": "MU", "ccy": "USD"},
+    {"keys": ("SAMSUNG", "6771720"), "id": "005930", "name": "Samsung Electronics", "symbol": "005930.KS", "ccy": "KRW"},
+    {"keys": ("HYNIX", "6450267"), "id": "000660", "name": "SK hynix", "symbol": "000660.KS", "ccy": "KRW"},
+    {"keys": ("CXMT", "CHANGXIN", "BTMTQT8"), "id": "688825", "name": "CXMT", "symbol": "688825.SS", "ccy": "CNY"},
+)
+SWAP_TOKENS = {"TRS", "SWAP", "SWP"}
+SWAP_NOISE = SWAP_TOKENS | {"NM", "GS", "NMRA", "GOLD", "L", "INC", "CORP", "CORPORATION", "CO", "LTD", "THE"}
 
 
 def prior_weekday(day: date) -> date:
@@ -97,26 +108,39 @@ def map_listing(ticker: str):
     return None
 
 
-def swap_identity(name: str, ticker: str) -> tuple[str, str]:
+def is_swap_line(ticker: str, name: str) -> bool:
+    tokens = set(re.split(r"[\s\-/.,]+", f"{ticker} {name}".upper()))
+    return bool(tokens & SWAP_TOKENS)
+
+
+def is_bill_line(ticker: str, name: str) -> bool:
+    upper = ticker.upper().strip()
     upper_name = name.upper()
-    upper_ticker = ticker.upper()
-    if "MICRON" in upper_name:
-        base, label = "MU", "Micron"
-    elif "SAMSUNG" in upper_name:
-        base, label = "005930", "Samsung"
-    elif "HYNIX" in upper_name:
-        base, label = "000660", "SK hynix"
-    elif "CXMT" in upper_name or "BTMTQT8" in upper_ticker:
-        base, label = "CXMT", "CXMT"
-    else:
-        base, label = "SWP", name.split("-")[0][:18].strip() or "Swap"
-    if "TRS" not in upper_ticker:
-        tail, desk = "RES", "residual"
-    elif "NMRA" in upper_name or upper_ticker.rstrip().endswith(" NM"):
-        tail, desk = "NM", "NMRA"
-    else:
-        tail, desk = "GS", "GS"
-    return f"{base} {tail}", f"{label} swap {desk}"
+    if upper.startswith("912") or upper.startswith("912796") or upper.startswith("912797"):
+        return True
+    return "TREASURY BILL" in upper_name or "T-BILL" in upper_name or upper_name.startswith("UNITED STATES TREASURY")
+
+
+def resolve_swap(ticker: str, name: str):
+    """Underlying listing for a total-return swap, or None when it cannot be named."""
+    blob = f"{ticker} {name}".upper()
+    for spec in SWAP_UNDERLYINGS:
+        if any(key in blob for key in spec["keys"]):
+            return {key: spec[key] for key in ("id", "name", "symbol", "ccy")}
+    kept = []
+    for token in ticker.replace("/", " ").split():
+        if token.upper() in SWAP_NOISE or re.fullmatch(r"\d{6}", token):
+            continue
+        kept.append(token)
+    candidate = " ".join(kept[:2])
+    mapped = map_listing(candidate) if candidate else None
+    if mapped is None and len(kept) == 1:
+        mapped = map_listing(kept[0])
+    if mapped is None:
+        return None
+    symbol, ccy, code = mapped
+    label = re.split(r"[-/]", name, maxsplit=1)[0].strip() or code
+    return {"id": code, "name": label, "symbol": symbol, "ccy": ccy}
 
 
 def classify_line(ticker: str, name: str, money_market: str) -> dict:
@@ -134,14 +158,10 @@ def classify_line(ticker: str, name: str, money_market: str) -> dict:
         or "MONEY MARKET" in upper_name
     ):
         return {"id": "MMF", "name": "First American Govt MMF" if "FIRST AMERICAN" in upper_name else (name or "Money market"), "line": "mmf"}
-    if "TRS" in upper or "SWAP" in upper or " SWP" in f" {upper}" or upper.endswith(" SWP"):
-        ident, label = swap_identity(name, ticker)
-        return {"id": ident, "name": label, "line": "swap"}
-    if upper.startswith("912") or "TREASURY BILL" in upper_name or "TREASURY" in upper_name:
-        matched = re.search(r"(\d{2}/\d{2}/\d{4})", name)
-        when = matched.group(1) if matched else ""
-        short = when[:6] + when[-2:] if when else "BILL"
-        return {"id": f"B {short}", "name": f"T-Bill {short}" if when else (name or "T-Bill"), "line": "bill"}
+    if is_swap_line(ticker, name):
+        return {"id": (upper[:18] or "SWAP"), "name": name or ticker or "Swap", "line": "swap"}
+    if is_bill_line(ticker, name):
+        return {"id": upper[:12] or "BILL", "name": name or "T-Bill", "line": "bill"}
     mapped = map_listing(ticker)
     if mapped and money_market != "Y":
         symbol, ccy, code = mapped
@@ -164,6 +184,89 @@ def uniquify(rows: list) -> None:
         seen[ident] = seen.get(ident, 0) + 1
         if seen[ident] > 1:
             row["id"] = f"{ident} {seen[ident]}"
+
+
+def collapse(rows: list) -> tuple[list, list]:
+    """Fold swaps into the underlying, drop T-bills, then equities above cash."""
+    equities: dict[str, dict] = {}
+    order: list[str] = []
+    tail: list[dict] = []
+    unmapped: list[dict] = []
+    for row in rows:
+        if row.get("line") == "bill":
+            continue
+        if row.get("line") == "swap":
+            ticker = row.get("ticker") or ""
+            security = row.get("securityName") or row.get("name") or ""
+            underlying = resolve_swap(ticker, security)
+            if underlying is None:
+                unmapped.append({"ticker": ticker, "name": security, "weight": row.get("weight")})
+                print(f"UNMAPPED swap {ticker} {security}", file=sys.stderr, flush=True)
+                tail.append(row)
+                continue
+            row = {
+                **row,
+                "id": underlying["id"],
+                "name": underlying["name"],
+                "line": "equity",
+                "symbol": underlying["symbol"],
+                "ccy": underlying["ccy"],
+                "viaSwap": True,
+            }
+        if row.get("line") == "equity":
+            dest = equities.get(row["id"])
+            if dest is None:
+                dest = {
+                    **row,
+                    "weight": 0.0,
+                    "marketValue": 0.0,
+                    "viaSwap": False,
+                    "swapWeight": 0.0,
+                    "_cashName": None,
+                    "_cashPrice": None,
+                }
+                equities[row["id"]] = dest
+                order.append(row["id"])
+            weight = row.get("weight") or 0.0
+            dest["weight"] += weight
+            dest["marketValue"] = (dest.get("marketValue") or 0.0) + (row.get("marketValue") or 0.0)
+            if row.get("viaSwap"):
+                dest["viaSwap"] = True
+                dest["swapWeight"] += weight
+            else:
+                dest["_cashName"] = row.get("securityName") or row.get("name")
+                dest["_cashPrice"] = row.get("filePrice")
+                if row.get("ticker"):
+                    dest["ticker"] = row["ticker"]
+                if row.get("cusip"):
+                    dest["cusip"] = row["cusip"]
+                if row.get("symbol"):
+                    dest["symbol"] = row["symbol"]
+                    dest["ccy"] = row.get("ccy")
+                    dest["name"] = row.get("name") or dest["name"]
+            continue
+        tail.append(row)
+    booked = []
+    for key in order:
+        row = equities[key]
+        if row.get("_cashName"):
+            row["name"] = row["_cashName"]
+        if row.get("_cashPrice") is not None:
+            row["filePrice"] = row["_cashPrice"]
+        elif row.get("ccy") != "USD":
+            row["filePrice"] = None
+        row["weight"] = round(row["weight"], 4)
+        row["swapWeight"] = round(row.get("swapWeight") or 0.0, 4)
+        row["marketValue"] = clean(row.get("marketValue"), 2)
+        if not row.get("viaSwap"):
+            row.pop("swapWeight", None)
+        row.pop("_cashName", None)
+        row.pop("_cashPrice", None)
+        booked.append(row)
+    booked.sort(key=lambda item: (-(item["weight"] if item["weight"] is not None else -10**9), item["id"]))
+    uniquify(tail)
+    tail.sort(key=lambda item: (-(item["weight"] if item["weight"] is not None else -10**9), item["id"]))
+    return booked + tail, unmapped
 
 
 def stamp_for(day: date) -> str:
@@ -225,9 +328,13 @@ def parse_holdings(text: str) -> tuple[list, dict]:
             }
         )
         rows.append(info)
-    rows.sort(key=lambda item: (-(item["weight"] if item["weight"] is not None else -10**9), item["id"]))
-    uniquify(rows)
-    meta = {"fileDate": file_date, "netAssets": net_assets, "sharesOutstanding": shares}
+    rows, unmapped = collapse(rows)
+    meta = {
+        "fileDate": file_date,
+        "netAssets": net_assets,
+        "sharesOutstanding": shares,
+        "unmapped": unmapped,
+    }
     return rows, meta
 
 
@@ -259,7 +366,7 @@ def pin_price_date(rows: list, series: dict) -> tuple[date | None, str]:
 
 
 def blank_row(info: dict) -> dict:
-    return {
+    row = {
         "id": info["id"],
         "name": info["name"],
         "line": info["line"],
@@ -277,6 +384,10 @@ def blank_row(info: dict) -> dict:
         "high52": None,
         "spark": [],
     }
+    if info.get("viaSwap"):
+        row["viaSwap"] = True
+        row["swapWeight"] = info.get("swapWeight")
+    return row
 
 
 def fund_row(bars: list | None) -> dict:
@@ -395,6 +506,7 @@ def build() -> dict:
         "source": url,
         "fundPage": FUND_PAGE,
         "rows": rows,
+        "unmapped": meta.get("unmapped") or [],
         "failures": failures,
     }
 
@@ -423,15 +535,52 @@ def self_test() -> None:
     assert classify_line("Cash&Other", "Cash & Other", "Y")["line"] == "cash"
     assert classify_line("KRW", "SOUTH KOREA WON", "")["line"] == "fx"
     assert classify_line("FGXXX", "First American Government Obligations Fund", "Y")["line"] == "mmf"
-    swap = classify_line("595112103 TRS 011928 NM", "MICRON TECHNOLOGY, INC.-SWAP-NMRA-L", "")
-    assert swap["line"] == "swap" and swap["id"] == "MU NM"
-    other = classify_line("595112103 TRS 052427 GS", "MICRON TECHNOLOGY, INC.-SWAP-GOLD-L", "")
-    assert other["id"] == "MU GS"
-    assert classify_line("BTMTQT8 SWP", "BTMTQT8 SWP", "")["id"] == "CXMT RES"
-    bill = classify_line("912797VA2", "United States Treasury Bill 12/03/2026", "")
-    assert bill["line"] == "bill" and "12/03" in bill["id"]
     equity = classify_line("005930 KS", "Samsung Electronics Co Ltd", "")
     assert equity["line"] == "equity" and equity["symbol"] == "005930.KS" and equity["ccy"] == "KRW"
+    assert resolve_swap("595112103 TRS 011928 NM", "MICRON TECHNOLOGY, INC.-SWAP-NMRA-L")["id"] == "MU"
+    assert resolve_swap("595112103 TRS 052427 GS", "MICRON TECHNOLOGY, INC.-SWAP-GOLD-L")["symbol"] == "MU"
+    assert resolve_swap("6771720 TRS 112431 GS", "SAMSUNG ELECTRONICS -SWAP-GOLD-L")["symbol"] == "005930.KS"
+    assert resolve_swap("6450267 TRS 112431 GS", "SK HYNIX INC-SWAP-GOLD-L")["id"] == "000660"
+    cxmt = resolve_swap("BTMTQT8 SWP", "BTMTQT8 SWP")
+    assert cxmt["symbol"] == "688825.SS" and cxmt["id"] == "688825"
+    assert resolve_swap("7203 JP TRS 010101 GS", "TOYOTA MOTOR-SWAP")["symbol"] == "7203.T"
+    assert resolve_swap("FOOBAR TRS 010101 GS", "FOOBAR-SWAP") is None
+    assert classify_line("912797VA2", "United States Treasury Bill 12/03/2026", "")["line"] == "bill"
+
+    def line(ticker, name, weight, flag=""):
+        info = classify_line(ticker, name, flag)
+        info.update({"ticker": ticker, "securityName": name, "weight": weight, "marketValue": weight, "filePrice": 731.58 if ticker == "MU" else None})
+        return info
+
+    booked, unmapped = collapse([
+        line("005930 KS", "Samsung Electronics Co Ltd", 17.80),
+        line("595112103 TRS 011928 NM", "MICRON TECHNOLOGY, INC.-SWAP-NMRA-L", 12.17),
+        line("595112103 TRS 052427 GS", "MICRON TECHNOLOGY, INC.-SWAP-GOLD-L", 11.84),
+        line("MU", "Micron Technology Inc", 2.26),
+        line("912797WN3", "United States Treasury Bill 01/05/2027", 10.38),
+        line("FGXXX", "First American Government Obligations Fund", 9.17, "Y"),
+        line("6771720 TRS 112431 GS", "SAMSUNG ELECTRONICS -SWAP-GOLD-L", 8.55),
+        line("BTMTQT8 TRS 112531 GS", "CXMT CORPORATION-SWAP-GOLD-L", 5.29),
+        line("BTMTQT8 SWP", "BTMTQT8 SWP", -0.01),
+        line("Cash&Other", "Cash & Other", -43.58, "Y"),
+        line("ZZZZ TRS 010101 XX", "UNKNOWN ISSUER-SWAP", 1.25),
+    ])
+    by_id = {row["id"]: row for row in booked}
+    assert "912797WN3" not in by_id
+    assert abs(by_id["MU"]["weight"] - 26.27) < 1e-9
+    assert by_id["MU"]["viaSwap"] is True
+    assert by_id["MU"]["name"] == "Micron Technology Inc"
+    assert abs(by_id["MU"]["swapWeight"] - (12.17 + 11.84)) < 1e-9
+    assert abs(by_id["005930"]["weight"] - 26.35) < 1e-9
+    assert by_id["005930"]["symbol"] == "005930.KS"
+    assert abs(by_id["688825"]["weight"] - 5.28) < 1e-9
+    assert by_id["688825"]["viaSwap"] is True
+    assert unmapped == [{"ticker": "ZZZZ TRS 010101 XX", "name": "UNKNOWN ISSUER-SWAP", "weight": 1.25}]
+    ids = [row["id"] for row in booked]
+    assert ids.index("005930") < ids.index("MU") < ids.index("688825")
+    assert ids.index("688825") < ids.index("MMF")
+    assert ids[-1] == "CASH"
+    assert any(row["line"] == "swap" and row["id"].startswith("ZZZZ") for row in booked)
     print("dram self-test ok")
 
 

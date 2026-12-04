@@ -338,7 +338,7 @@ button.exp .caret {
   margin-right: 6px;
 }
 
-.wins { display: flex; gap: 4px; }
+.wins { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
 
 button.win {
   color: var(--faint);
@@ -371,11 +371,95 @@ td.flow .pct { font-size: 10px; }
 #view-flows table { min-width: 920px; }
 #view-dram table { min-width: 760px; }
 
+.chartwrap, .netwrap { position: relative; }
+
+.netwrap { max-width: 880px; margin: 0 auto; }
+
+.net {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.net text {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  fill: var(--text);
+}
+
+.netname { font-size: 11px; }
+.netflow { font-size: 12px; font-weight: 500; }
+.net .up { fill: var(--up); }
+.net .down { fill: var(--down); }
+.net .flat { fill: var(--muted); }
+
+.netlink {
+  stroke: #6d7c8c;
+  stroke-opacity: 0.28;
+  stroke-width: 1;
+}
+
+.netlink.dom {
+  stroke-opacity: 0.95;
+  stroke-width: 1.7;
+  stroke-dasharray: 1.2 2.4;
+  stroke-linecap: round;
+}
+
+.nethit {
+  stroke: transparent;
+  stroke-width: 12;
+  pointer-events: stroke;
+}
+
+.net .dot { pointer-events: none; }
+
+.netnote {
+  margin: 0;
+  padding: 0 10px 8px;
+  color: var(--faint);
+  font-size: 10px;
+  letter-spacing: 0.03em;
+}
+
+.tip {
+  position: absolute;
+  z-index: 6;
+  min-width: 168px;
+  max-width: 280px;
+  padding: 6px 8px;
+  background: #121820;
+  border: 1px solid #31404e;
+  pointer-events: none;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+}
+
+.tip .hd {
+  color: var(--amber);
+  letter-spacing: 0.08em;
+  font-size: 10px;
+  margin-bottom: 4px;
+}
+
+.tip .big { font-weight: 500; margin-bottom: 3px; }
+.tip .sub { color: var(--faint); font-size: 10px; margin-bottom: 4px; }
+
+.tip .trow {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  align-items: center;
+}
+
 .chart {
   width: 100%;
   height: 300px;
   display: block;
+  cursor: crosshair;
+  touch-action: pan-y;
 }
+
+.chart .cross { stroke: #9aabbb; stroke-width: 1; }
+.chart .hit { cursor: crosshair; }
 
 tr.sector { cursor: pointer; }
 

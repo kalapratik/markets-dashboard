@@ -32,6 +32,8 @@ let flowsData = null;
 let dramState = "idle";
 let flowsState = "idle";
 let flowHorizon = "cum3m";
+let netWindow = "w1";
+const SVGNS = "http://www.w3.org/2000/svg";
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -573,6 +575,282 @@ function renderRotation(data) {
   return panel;
 }
 
+function svgEl(tag, attrs) {
+  const node = document.createElementNS(SVGNS, tag);
+  if (attrs) {
+    for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value));
+  }
+  return node;
+}
+
+const SECTOR_ICON = {
+  XLK: "M5 5h6v6H5zM8 5V3M8 11v2M5 8H3M11 8h2",
+  XLF: "M2 8h12L8 4zM4 8v5M8 8v5M12 8v5M3 13h10",
+  XLV: "M8 3v10M3 8h10",
+  XLE: "M9 2L4 9h4l-1 5 6-8H8z",
+  XLI: "M2 14h12M3 14V9l3 2V8l3 2V6h4v8",
+  XLY: "M4 7h8l-1 7H5zM6 7V5a2 2 0 0 1 4 0v2",
+  XLP: "M3 7h10l-1 7H4zM6 7V4M10 7V4",
+  XLU: "M6 2v4M10 2v4M4 6h8v3a4 4 0 0 1-8 0z",
+  XLB: "M8 2l5 6-5 6L3 8z",
+  XLRE: "M2 8l6-5 6 5v6H2zM6 14v-4h4v4",
+  XLC: "M2 6c2 2 3 2 5 0s3-2 5 0M2 10c2 2 3 2 5 0s3-2 5 0",
+};
+
+function rotationAlloc(sectors, key) {
+  const rows = (sectors || []).map((sector) => ({
+    sector,
+    usd: sector.flows && sector.flows[key] ? sector.flows[key].usd : null,
+  }));
+  const ins = rows.filter((row) => row.usd > 0);
+  const outs = rows.filter((row) => row.usd < 0);
+  const inTot = ins.reduce((sum, row) => sum + row.usd, 0);
+  const outTot = outs.reduce((sum, row) => sum + Math.abs(row.usd), 0);
+  const scale = Math.min(inTot, outTot);
+  const links = [];
+  if (scale > 0 && inTot > 0 && outTot > 0) {
+    for (const out of outs) {
+      for (const inn of ins) {
+        links.push({
+          from: out.sector,
+          to: inn.sector,
+          usd: scale * (Math.abs(out.usd) / outTot) * (inn.usd / inTot),
+        });
+      }
+    }
+  }
+  links.sort((a, b) => b.usd - a.usd);
+  return links;
+}
+
+function renderNetwork(data) {
+  const panel = el("section", "panel netpanel");
+  const title = el("h2", null, "ROTATION MAP");
+  const wins = el("span", "wins");
+  const buttons = [];
+  for (const [key, label] of FLOW_KEYS) {
+    const button = el("button", "win", label);
+    button.type = "button";
+    button.dataset.key = key;
+    buttons.push(button);
+    wins.append(button);
+  }
+  title.append(wins);
+  const wrap = el("div", "netwrap");
+  const svg = svgEl("svg", { class: "net", viewBox: "0 0 980 860", role: "img" });
+  svg.setAttribute("aria-label", "Sector rotation map");
+  const tip = el("div", "tip");
+  tip.hidden = true;
+  wrap.append(svg, tip);
+  const note = el("p", "netnote", "Links are a pro-rata rotation estimate from net sector flows, not observed transfers.");
+  panel.append(title, wrap, note);
+
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const state = { dots: [] };
+  const cx = 490;
+  const cy = 400;
+  const ring = 248;
+
+  function hideTip() { tip.hidden = true; }
+
+  function showTip(clientX, clientY, node) {
+    const box = wrap.getBoundingClientRect();
+    tip.hidden = false;
+    tip.replaceChildren(node);
+    let x = clientX - box.left + 14;
+    let y = clientY - box.top + 14;
+    const tw = tip.offsetWidth;
+    const th = tip.offsetHeight;
+    if (x + tw > box.width - 6) x = clientX - box.left - tw - 14;
+    if (y + th > box.height - 6) y = Math.max(6, clientY - box.top - th - 14);
+    tip.style.left = `${Math.max(6, x)}px`;
+    tip.style.top = `${Math.max(6, y)}px`;
+  }
+
+  function nodeTip(sector, key) {
+    const cell = (sector.flows || {})[key] || {};
+    const root = el("div");
+    const head = el("div", "hd", `${sector.short} · ${FLOW_KEYS.find((item) => item[0] === key)[1]}`);
+    root.append(head);
+    const flow = el("div", "big");
+    const usd = el("span", cell.usd > 0 ? "up" : cell.usd < 0 ? "down" : "flat", fmtUsd(cell.usd));
+    flow.append(usd);
+    if (cell.pct != null) flow.append(el("span", "sub", `  ${fmtPct(cell.pct)} AUM`));
+    if (cell.partial) flow.append(el("span", "mark", " †"));
+    root.append(flow);
+    const px = fmtMove(sector.px1m, "price");
+    root.append(el("div", "sub", `PX 1M ${px.text}`));
+    for (const etf of sector.etfs || []) {
+      const etfCell = etf.flows && etf.flows[key];
+      const row = el("div", "trow");
+      row.append(el("span", null, etf.ticker));
+      const value = el("span", etfCell && etfCell.usd > 0 ? "up" : etfCell && etfCell.usd < 0 ? "down" : "flat", etfCell ? fmtUsd(etfCell.usd) : "—");
+      if (etfCell && etfCell.basis && etfCell.basis !== "daily") value.append(el("span", "mark", " N"));
+      row.append(value);
+      root.append(row);
+    }
+    return root;
+  }
+
+  function linkTip(link) {
+    const root = el("div");
+    root.append(el("div", "hd", `${link.from.short} → ${link.to.short}`));
+    root.append(el("div", "big up", fmtUsd(link.usd).replace(/^\+/, "")));
+    root.append(el("div", "sub", "Pro-rata estimate"));
+    return root;
+  }
+
+  function paint() {
+    for (const button of buttons) button.classList.toggle("on", button.dataset.key === netWindow);
+    svg.replaceChildren();
+    state.dots = [];
+    const sectors = data.sectors || [];
+    const key = netWindow;
+    const flows = sectors.map((sector) => Math.abs((sector.flows && sector.flows[key] && sector.flows[key].usd) || 0));
+    const maxFlow = Math.max(1, ...flows);
+    const nodes = sectors.map((sector, index) => {
+      const angle = -Math.PI / 2 + (index / Math.max(sectors.length, 1)) * Math.PI * 2;
+      const cell = (sector.flows || {})[key] || {};
+      const mag = Math.abs(cell.usd || 0);
+      const radius = 15 + Math.sqrt(mag / maxFlow) * 20;
+      return {
+        sector,
+        cell,
+        x: cx + Math.cos(angle) * ring,
+        y: cy + Math.sin(angle) * ring,
+        r: radius,
+        color: SECTOR_COLOR[sector.id] || "#d7dee6",
+      };
+    });
+    const byId = new Map(nodes.map((node) => [node.sector.id, node]));
+    const links = rotationAlloc(sectors, key);
+    const pair = new Map(links.map((link) => [`${link.from.id}>${link.to.id}`, link]));
+    const dominant = links[0];
+
+    for (let i = 0; i < nodes.length; i += 1) {
+      for (let j = i + 1; j < nodes.length; j += 1) {
+        const a = nodes[i];
+        const b = nodes[j];
+        const forward = pair.get(`${a.sector.id}>${b.sector.id}`) || pair.get(`${b.sector.id}>${a.sector.id}`);
+        const line = svgEl("line", {
+          x1: a.x, y1: a.y, x2: b.x, y2: b.y,
+          class: "netlink",
+        });
+        if (forward && dominant && forward === dominant) {
+          line.setAttribute("class", "netlink dom");
+          line.style.stroke = byId.get(forward.to.id).color;
+        }
+        svg.append(line);
+        if (forward) {
+          const hit = svgEl("line", {
+            x1: a.x, y1: a.y, x2: b.x, y2: b.y,
+            class: "nethit",
+          });
+          hit.addEventListener("pointerenter", (ev) => showTip(ev.clientX, ev.clientY, linkTip(forward)));
+          hit.addEventListener("pointerdown", (ev) => showTip(ev.clientX, ev.clientY, linkTip(forward)));
+          svg.append(hit);
+        }
+      }
+    }
+
+    const maxUsd = links.length ? links[0].usd : 1;
+    if (!reduce) {
+      for (const link of links) {
+        const a = byId.get(link.from.id);
+        const b = byId.get(link.to.id);
+        const count = Math.max(1, Math.round(7 * (link.usd / maxUsd)));
+        const speed = 0.0016 + 0.0055 * (link.usd / maxUsd);
+        for (let n = 0; n < count; n += 1) {
+          const dot = svgEl("circle", { r: 2.15, fill: b.color, class: "dot" });
+          svg.append(dot);
+          state.dots.push({ el: dot, a, b, t: n / count, speed });
+        }
+      }
+    } else if (dominant) {
+      const a = byId.get(dominant.from.id);
+      const b = byId.get(dominant.to.id);
+      for (const t of [0.35, 0.62]) {
+        const p = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+        svg.append(svgEl("circle", { cx: p.x, cy: p.y, r: 2.15, fill: b.color, class: "dot" }));
+      }
+    }
+
+    for (const node of nodes) {
+      const group = svgEl("g", { class: "node" });
+      group.append(svgEl("circle", {
+        cx: node.x, cy: node.y, r: node.r + 5,
+        fill: node.color, "fill-opacity": "0.1",
+      }));
+      group.append(svgEl("circle", {
+        cx: node.x, cy: node.y, r: node.r,
+        fill: node.color, "fill-opacity": "0.22",
+        stroke: node.color, "stroke-width": "1.5",
+      }));
+      const icon = svgEl("path", {
+        d: SECTOR_ICON[node.sector.id] || "M8 3v10M3 8h10",
+        transform: `translate(${node.x - 8} ${node.y - 8})`,
+        fill: "none",
+        stroke: node.color,
+        "stroke-width": "1.4",
+        "stroke-linecap": "round",
+        "stroke-linejoin": "round",
+      });
+      group.append(icon);
+      const ux = (node.x - cx) / ring;
+      const uy = (node.y - cy) / ring;
+      const anchor = ux < -0.4 ? "end" : ux > 0.4 ? "start" : "middle";
+      const nameX = node.x + ux * (node.r + 10);
+      const nameY = node.y + uy * (node.r + 18);
+      const name = svgEl("text", {
+        x: nameX, y: nameY, "text-anchor": anchor, class: "netname",
+      });
+      name.textContent = node.sector.label;
+      const flow = svgEl("text", {
+        x: nameX, y: nameY + 14, "text-anchor": anchor,
+        class: `netflow ${node.cell.usd > 0 ? "up" : node.cell.usd < 0 ? "down" : "flat"}`,
+      });
+      flow.textContent = fmtUsd(node.cell.usd) + (node.cell.partial ? " †" : "");
+      group.append(name, flow);
+      group.addEventListener("pointerenter", (ev) => showTip(ev.clientX, ev.clientY, nodeTip(node.sector, key)));
+      group.addEventListener("pointerdown", (ev) => showTip(ev.clientX, ev.clientY, nodeTip(node.sector, key)));
+      svg.append(group);
+    }
+  }
+
+  svg.addEventListener("pointerleave", (ev) => {
+    if (ev.pointerType === "touch") return;
+    hideTip();
+  });
+
+  for (const button of buttons) {
+    button.addEventListener("click", () => {
+      netWindow = button.dataset.key;
+      hideTip();
+      paint();
+    });
+  }
+  paint();
+  if (!reduce) {
+    const loop = () => {
+      if (!svg.isConnected) return;
+      const hidden = svg.closest("[hidden]");
+      if (!hidden) {
+        for (const dot of state.dots) {
+          dot.t += dot.speed;
+          if (dot.t > 1) dot.t -= 1;
+          const x = dot.a.x + (dot.b.x - dot.a.x) * dot.t;
+          const y = dot.a.y + (dot.b.y - dot.a.y) * dot.t;
+          dot.el.setAttribute("cx", x.toFixed(2));
+          dot.el.setAttribute("cy", y.toFixed(2));
+        }
+      }
+      requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+  }
+  return panel;
+}
+
 function drawChart(svg, sectors, horizon) {
   const width = 720;
   const height = 240;
@@ -639,10 +917,32 @@ function drawChart(svg, sectors, horizon) {
     poly.setAttribute("stroke", SECTOR_COLOR[item.sector.id] || "#d7dee6");
     poly.setAttribute("stroke-width", "1.6");
     poly.setAttribute("points", item.points.map((point) => `${xOf(point[0]).toFixed(2)},${yOf(point[1]).toFixed(2)}`).join(" "));
-    const end = item.points[item.points.length - 1];
-    poly.setAttribute("title", `${item.sector.short} ${fmtUsd(end[1])}`);
     svg.append(poly);
   }
+  const cross = svgEl("line", { class: "cross", x1: left, x2: left, y1: top, y2: height - bottom });
+  cross.setAttribute("visibility", "hidden");
+  const probes = svgEl("g");
+  const hit = svgEl("rect", {
+    class: "hit",
+    x: left,
+    y: top,
+    width: width - left - right,
+    height: height - top - bottom,
+    fill: "transparent",
+  });
+  svg.append(cross, probes, hit);
+  const dates = [];
+  const seen = new Set();
+  for (const item of series) {
+    for (const point of item.points) {
+      if (!seen.has(point[0])) {
+        seen.add(point[0]);
+        dates.push(point[0]);
+      }
+    }
+  }
+  dates.sort();
+  return { series, xOf, yOf, t0, t1, left, right, top, bottom, width, height, cross, probes, dates };
 }
 
 function drawLegend(host, sectors, horizon) {
@@ -660,9 +960,23 @@ function drawLegend(host, sectors, horizon) {
   }
 }
 
+function placeTip(tip, wrap, clientX, clientY) {
+  const box = wrap.getBoundingClientRect();
+  tip.hidden = false;
+  let x = clientX - box.left + 14;
+  let y = clientY - box.top + 14;
+  const tw = tip.offsetWidth;
+  const th = tip.offsetHeight;
+  if (x + tw > box.width - 6) x = clientX - box.left - tw - 14;
+  if (y + th > box.height - 6) y = Math.max(6, clientY - box.top - th - 14);
+  tip.style.left = `${Math.max(6, x)}px`;
+  tip.style.top = `${Math.max(6, y)}px`;
+}
+
 function renderFlows(data) {
   const host = document.getElementById("view-flows");
   host.replaceChildren();
+  host.append(renderNetwork(data));
   host.append(renderRotation(data));
 
   const chartPanel = el("section", "panel");
@@ -674,23 +988,108 @@ function renderFlows(data) {
   yBtn.type = "button";
   wins.append(m3, yBtn);
   chartTitle.append(wins);
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const wrap = el("div", "chartwrap");
+  const svg = document.createElementNS(SVGNS, "svg");
   svg.setAttribute("role", "img");
   svg.setAttribute("aria-label", "Cumulative net creation by sector");
+  const tip = el("div", "tip");
+  tip.hidden = true;
+  wrap.append(svg, tip);
   const legend = el("div", "legend");
   const caption = el("div", "rot");
+  function hideChart() {
+    tip.hidden = true;
+    if (svg._model && svg._model.cross) svg._model.cross.setAttribute("visibility", "hidden");
+    if (svg._model && svg._model.probes) svg._model.probes.replaceChildren();
+  }
+  function readChart(ev) {
+    const model = svg._model;
+    if (!model || !model.dates.length) return;
+    const point = svg.createSVGPoint();
+    point.x = ev.clientX;
+    point.y = ev.clientY;
+    const ctm = svg.getScreenCTM();
+    if (!ctm) return;
+    const loc = point.matrixTransform(ctm.inverse());
+    if (loc.x < model.left || loc.x > model.width - model.right) {
+      if (ev.pointerType !== "touch") hideChart();
+      return;
+    }
+    const span = (model.width - model.left - model.right) || 1;
+    const time = model.t0 + ((loc.x - model.left) / span) * (model.t1 - model.t0);
+    let day = model.dates[0];
+    let best = Infinity;
+    for (const candidate of model.dates) {
+      const diff = Math.abs(Date.parse(candidate) - time);
+      if (diff < best) {
+        best = diff;
+        day = candidate;
+      }
+    }
+    const x = model.xOf(day);
+    model.cross.setAttribute("visibility", "visible");
+    model.cross.setAttribute("x1", x.toFixed(2));
+    model.cross.setAttribute("x2", x.toFixed(2));
+    model.probes.replaceChildren();
+    const drawn = new Map(model.series.map((item) => [item.sector.id, item]));
+    const rows = (data.sectors || []).map((sector) => {
+      const item = drawn.get(sector.id);
+      let value = null;
+      if (item) {
+        for (const sample of item.points) {
+          if (sample[0] <= day) value = sample[1];
+          else break;
+        }
+      }
+      if (value != null) {
+        model.probes.append(svgEl("circle", {
+          cx: x.toFixed(2),
+          cy: model.yOf(value).toFixed(2),
+          r: 2.6,
+          fill: SECTOR_COLOR[sector.id] || "#fff",
+          stroke: "#08090b",
+          "stroke-width": "0.6",
+        }));
+      }
+      return { sector, value };
+    });
+    rows.sort((a, b) => {
+      if (a.value == null) return 1;
+      if (b.value == null) return -1;
+      return b.value - a.value;
+    });
+    const body = el("div");
+    body.append(el("div", "hd", fmtDate(day)));
+    for (const row of rows) {
+      const line = el("div", "trow");
+      const swatch = el("i", "swatch");
+      swatch.style.background = SECTOR_COLOR[row.sector.id] || "#d7dee6";
+      const cls = row.value > 0 ? "up" : row.value < 0 ? "down" : "flat";
+      line.append(swatch, el("span", null, row.sector.short), el("span", cls, fmtUsd(row.value)));
+      body.append(line);
+    }
+    tip.replaceChildren(body);
+    placeTip(tip, wrap, ev.clientX, ev.clientY);
+  }
   function paint() {
-    drawChart(svg, data.sectors, flowHorizon);
+    svg._model = drawChart(svg, data.sectors, flowHorizon);
     drawLegend(legend, data.sectors, flowHorizon);
     m3.classList.toggle("on", flowHorizon === "cum3m");
     yBtn.classList.toggle("on", flowHorizon === "cum12m");
     const winKey = flowHorizon === "cum3m" ? "3M" : "1Y";
     const spec = data.windows && data.windows[winKey];
     caption.textContent = spec ? `${winKey === "1Y" ? "12M" : "3M"} ${fmtDate(spec.from)} – ${fmtDate(spec.to)}` : "";
+    hideChart();
   }
   m3.addEventListener("click", () => { flowHorizon = "cum3m"; paint(); });
   yBtn.addEventListener("click", () => { flowHorizon = "cum12m"; paint(); });
-  chartPanel.append(chartTitle, svg, legend, caption);
+  svg.addEventListener("pointermove", readChart);
+  svg.addEventListener("pointerdown", readChart);
+  svg.addEventListener("pointerleave", (ev) => {
+    if (ev.pointerType === "touch") return;
+    hideChart();
+  });
+  chartPanel.append(chartTitle, wrap, legend, caption);
   paint();
   host.append(chartPanel);
 

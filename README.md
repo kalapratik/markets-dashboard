@@ -63,7 +63,7 @@ The DRAM tab is the Roundhill Memory ETF (Cboe BZX). The nightly job reads Round
 
 ## ETF flows
 
-The ETF Flows tab sums creations and redemptions for the sector basket in [`flows_basket.json`](flows_basket.json). ETFIQ publishes the keyless files at `https://etfiq.com/data/flows/funds/{ticker}.json`. Flow is the change in shares outstanding times the prior session NAV. A print dated D was struck on D-1. A print that covers more than one session is not labeled 1D. Vanguard, Fidelity, and Schwab sector funds in this basket are monthly N-PORT only; those months stay on the ETF row (marked N) and stay out of the daily sector sum. A window that omits a basket member is marked †. The licence requires attribution and a link: <https://etfiq.com/license/>.
+The ETF Flows tab sums creations and redemptions for the sector basket in [`flows_basket.json`](flows_basket.json). ETFIQ publishes the keyless files at `https://etfiq.com/data/flows/funds/{ticker}.json`. Flow is the change in shares outstanding times the prior session NAV. A print dated D was struck on D-1. A print that covers more than one session is not labeled 1D. Vanguard, Fidelity, and Schwab sector funds in this basket are monthly N-PORT only; those months stay on the ETF row (marked N) and stay out of the daily sector sum. A window that omits a basket member is marked †. The rotation map puts each sector on a ring. Links split net outflows across net inflows pro-rata. They are not observed transfers. The cumulative chart shows every sector at the hovered session. The licence requires attribution and a link: <https://etfiq.com/license/>.
 
 ## What the columns are
 

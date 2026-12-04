@@ -59,7 +59,7 @@ python3 -m http.server -d site 8000
 
 ## DRAM
 
-The DRAM tab is the Roundhill Memory ETF (Cboe BZX). The nightly job reads Roundhill's daily Filepoint holdings CSV, keeps the DRAM account, and lists every line by weight. Listed equities are priced on Yahoo. Korea, Taiwan, Japan, Hong Kong, Shanghai, and Shenzhen map to `.KS`, `.TW`, `.T`, `.HK`, `.SS`, and `.SZ`. Returns are in the local listing currency. Cash, T-bills, total-return swaps, money-market funds, and FX lines are labeled and left unpriced. The holdings as-of date is the session whose US close matches the file's prices, and the page keeps showing that date if a later file cannot be read.
+The DRAM tab is the Roundhill Memory ETF (Cboe BZX). The nightly job reads Roundhill's daily Filepoint holdings CSV and keeps the DRAM account. Total-return swaps are restated as the underlying stock (CUSIP and SEDOL overrides for Micron, Samsung, SK hynix, and CXMT, otherwise the listing ticker in the swap line). A name held both directly and through a swap is one row, weights added, with a small SWP mark. T-bills are omitted. Listed equities are priced on Yahoo. Korea, Taiwan, Japan, Hong Kong, Shanghai, and Shenzhen map to `.KS`, `.TW`, `.T`, `.HK`, `.SS`, and `.SZ`. Returns are in the local listing currency. Money-market, FX, and cash lines stay unpriced under the equities. An unmapped swap is kept on the page and printed in the fetch log. The holdings as-of date is the session whose US close matches the file's prices, and the page keeps showing that date if a later file cannot be read.
 
 ## ETF flows
 

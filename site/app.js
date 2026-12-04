@@ -337,6 +337,9 @@ function renderFooter(data) {
 function renderDramFooter(data) {
   const foot = document.getElementById("foot");
   foot.replaceChildren();
+  if (data.unmapped && data.unmapped.length) {
+    foot.append(el("div", "miss", `UNMAPPED SWAP · ${data.unmapped.map((item) => `${item.ticker} ${item.name}`).join(" · ")}`));
+  }
   if (data.failures && data.failures.length) {
     foot.append(el("div", "miss", `MISSING · ${data.failures.map((item) => `${item.id} (${item.error})`).join(" · ")}`));
   }
@@ -347,7 +350,7 @@ function renderDramFooter(data) {
   file.target = "_blank";
   file.rel = "noopener";
   line.append(file);
-  line.append(`, as of ${fmtDate(data.asOf)}. Returns: Yahoo chart, local currency. Cash, bills, swaps, money-market and FX lines are unpriced. `);
+  line.append(`, as of ${fmtDate(data.asOf)}. Returns: Yahoo chart, local currency. Swaps are folded into the underlying. Money-market, FX and cash are unpriced. `);
   const page = el("a", null, "Roundhill Memory ETF");
   page.href = data.fundPage;
   page.target = "_blank";
@@ -412,6 +415,13 @@ function bookRow(row, bench) {
     name.append(el("span", "kind", row.line.toUpperCase()));
   }
   name.append(el("span", "lbl", row.name));
+  if (row.viaSwap) {
+    const mark = el("span", "via", "SWP");
+    mark.title = row.swapWeight != null
+      ? `Swap ${fmtWeight(row.swapWeight)} of ${fmtWeight(row.weight)}`
+      : "Part of this weight is a total-return swap";
+    name.append(mark);
+  }
   if (row.lastDate && bench && row.lastDate !== bench) {
     const stale = el("span", "stale", fmtDate(row.lastDate).slice(0, 6));
     stale.title = `Last print ${fmtDate(row.lastDate)}`;

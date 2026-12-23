@@ -94,10 +94,15 @@ def iter_instruments(cfg: dict):
             yield group, inst
 
 
+# NYSE early closes. The cash session ends at 13:00 America/New_York.
+US_EARLY_CLOSE = {date(2026, 11, 27), date(2026, 12, 24)}
+
+
 def ny_session_closed(now: datetime) -> bool:
     if now.weekday() >= 5:
         return True
-    close = now.replace(hour=16, minute=15, second=0, microsecond=0)
+    hour = 13 if now.date() in US_EARLY_CLOSE else 16
+    close = now.replace(hour=hour, minute=15, second=0, microsecond=0)
     return now >= close
 
 
@@ -109,7 +114,66 @@ def trim_partial_cash(bars: list, today: date, closed: bool) -> list:
     return bars
 
 
-def bars_from_yahoo(payload: dict) -> list:
+def _exchange_zone(meta: dict):
+    name = meta.get("exchangeTimezoneName")
+    if not name:
+        return None
+    try:
+        return ZoneInfo(name)
+    except Exception:  # noqa: BLE001 - unknown zone, do not fill
+        return None
+
+
+def finished_session_close(meta: dict, bar_ts: int, now: datetime) -> float | None:
+    """Regular-session price for a null daily bar, or None if it is not a finished close.
+
+    The price is used only when regularMarketTime falls on the bar's session
+    date in the exchange timezone, that session's regular end has passed, and
+    regularMarketTime itself is at or after that end. An intraday or
+    pre/post-market timestamp is rejected. A half-day end published by Yahoo
+    is the session end, so a 13:00 close counts once that time has passed.
+    """
+    price = meta.get("regularMarketPrice")
+    stamp = meta.get("regularMarketTime")
+    zone = _exchange_zone(meta)
+    period = ((meta.get("currentTradingPeriod") or {}).get("regular") or {})
+    end = period.get("end")
+    if price is None or stamp is None or zone is None or not end:
+        return None
+    try:
+        price = float(price)
+        stamp = int(stamp)
+        end = int(end)
+        bar_ts = int(bar_ts)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(price):
+        return None
+    bar_day = datetime.fromtimestamp(bar_ts, zone).date()
+    stamp_local = datetime.fromtimestamp(stamp, zone)
+    end_local = datetime.fromtimestamp(end, zone)
+    if stamp_local.date() != bar_day:
+        return None
+    now_local = now.astimezone(zone)
+    if end_local.date() == bar_day:
+        if now_local < end_local or stamp_local < end_local:
+            return None
+    elif end_local.date() > bar_day and now_local.date() > bar_day:
+        # Yahoo has rolled the trading period to a later session. The bar's
+        # session is over. Use the later session's close clock as the cutoff,
+        # so a stamp from the middle of the finished session is rejected.
+        if (stamp_local.hour, stamp_local.minute, stamp_local.second) < (
+            end_local.hour,
+            end_local.minute,
+            end_local.second,
+        ):
+            return None
+    else:
+        return None
+    return price
+
+
+def bars_from_yahoo(payload: dict, now: datetime | None = None) -> list:
     chart = payload.get("chart") or {}
     result = chart.get("result")
     if not result:
@@ -123,15 +187,23 @@ def bars_from_yahoo(payload: dict) -> list:
     adj_block = indicators.get("adjclose") or []
     adj = (adj_block[0].get("adjclose") if adj_block else None) or []
     by_date = {}
+    last_ts = None
+    last_missing = False
     for i, ts in enumerate(timestamps):
         px = None
         if i < len(adj) and adj[i] is not None:
             px = adj[i]
         elif i < len(closes) and closes[i] is not None:
             px = closes[i]
+        last_ts = ts
+        last_missing = px is None
         if px is None:
             continue
         by_date[datetime.fromtimestamp(ts, timezone.utc).date()] = float(px)
+    if last_missing and last_ts is not None:
+        filled = finished_session_close(res.get("meta") or {}, last_ts, now or datetime.now(timezone.utc))
+        if filled is not None:
+            by_date[datetime.fromtimestamp(last_ts, timezone.utc).date()] = filled
     bars = sorted(by_date.items())
     if len(bars) < 2:
         raise FetchError("yahoo returned fewer than 2 closes")
@@ -694,6 +766,47 @@ def self_test() -> None:
     assert trimmed[-1][0] < bars[-1][0]
     kept = trim_partial_cash(bars, bars[-1][0], closed=True)
     assert kept[-1][0] == bars[-1][0]
+    assert ny_session_closed(datetime(2026, 12, 24, 13, 15, tzinfo=NY))
+    assert not ny_session_closed(datetime(2026, 12, 24, 13, 0, tzinfo=NY))
+    assert not ny_session_closed(datetime(2026, 12, 22, 15, 0, tzinfo=NY))
+
+    def chart(close, price, stamp, end, start_ts):
+        return {
+            "chart": {
+                "result": [{
+                    "meta": {
+                        "exchangeTimezoneName": "America/New_York",
+                        "regularMarketPrice": price,
+                        "regularMarketTime": stamp,
+                        "currentTradingPeriod": {"regular": {"end": end}},
+                    },
+                    "timestamp": [start_ts - 2 * 86400, start_ts - 86400, start_ts],
+                    "indicators": {
+                        "quote": [{"close": [9.0, 10.0, close]}],
+                        "adjclose": [{"adjclose": [9.0, 10.0, close]}],
+                    },
+                }]
+            }
+        }
+
+    # 22 Dec 2026 14:30 UTC bar, regular end 21:00 UTC, close stamp 21:00:01 UTC.
+    bar_ts = 1797949800
+    end_ts = 1797973200
+    close_stamp = 1797973201
+    after_close = datetime(2026, 12, 22, 21, 5, tzinfo=timezone.utc)
+    filled = bars_from_yahoo(chart(None, 773.915, close_stamp, end_ts, bar_ts), after_close)
+    assert filled[-1] == (date(2026, 12, 22), 773.915)
+    mid = datetime(2026, 12, 22, 18, 0, tzinfo=timezone.utc)
+    midday = bars_from_yahoo(chart(None, 780.0, bar_ts + 3600, end_ts, bar_ts), mid)
+    assert midday[-1] == (date(2026, 12, 21), 10.0)
+    normal = bars_from_yahoo(chart(770.0, 773.915, close_stamp, end_ts, bar_ts), after_close)
+    assert normal[-1] == (date(2026, 12, 22), 770.0)
+    stale_meta = bars_from_yahoo(chart(None, 800.0, end_ts - 86400, end_ts, bar_ts), after_close)
+    assert stale_meta[-1] == (date(2026, 12, 21), 10.0)
+    rolled = bars_from_yahoo(chart(None, 773.915, close_stamp, end_ts + 86400, bar_ts), after_close + timedelta(days=1))
+    assert rolled[-1] == (date(2026, 12, 22), 773.915)
+    rolled_intraday = bars_from_yahoo(chart(None, 780.0, bar_ts + 3600, end_ts + 86400, bar_ts), after_close + timedelta(days=1))
+    assert rolled_intraday[-1] == (date(2026, 12, 21), 10.0)
     filtered = metrics(bars + [(as_of + timedelta(days=1), 999.0)], as_of, "price")
     assert filtered["last"] == bars[-1][1]
     short = [(date(2026, 1, 2) + timedelta(days=i), 10.0 + i) for i in range(40)]

@@ -482,6 +482,32 @@ function smaCell(row) {
   return td;
 }
 
+const REGIME_TIP = "IC breadth rule (PTJ MA defense + Druckenmiller EQ/WGT alignment): Bullish ≥60% both, Bearish <50% both & <40% either, else Neutral";
+
+function breadthRegime(equal, weight) {
+  const eligible = equal && equal.eligible;
+  const eq = equal && equal.pct;
+  const wgt = weight && weight.pct;
+  if (!eligible || eq == null || wgt == null || Number.isNaN(eq) || Number.isNaN(wgt)) return null;
+  if (eq >= 60 && wgt >= 60) return "BULLISH";
+  if ((eq < 40 && wgt < 50) || (wgt < 40 && eq < 50)) return "BEARISH";
+  return "NEUTRAL";
+}
+
+function regimeMark(label) {
+  const mark = el("span", "regime");
+  if (!label) {
+    mark.classList.add("flat");
+    mark.textContent = "—";
+    mark.title = "No eligible names for this average";
+    return mark;
+  }
+  mark.classList.add(label === "BULLISH" ? "up" : label === "BEARISH" ? "down" : "neut");
+  mark.textContent = label;
+  mark.title = REGIME_TIP;
+  return mark;
+}
+
 function breadthStrip(data) {
   const strip = el("div", "breadth");
   const book = data.breadth || {};
@@ -499,7 +525,7 @@ function breadthStrip(data) {
     const wt = el("span", "item");
     wt.append(el("span", "sym", "WGT"));
     wt.append(el("span", "chg", fmtBreadthPct(weight.pct)));
-    line.append(eq, wt);
+    line.append(eq, wt, regimeMark(breadthRegime(equal, weight)));
     strip.append(line);
   }
   return strip;

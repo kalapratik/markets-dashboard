@@ -283,6 +283,15 @@ td.name { width: 32%; }
 
 .breadth .chg { color: var(--text); }
 
+.regime {
+  margin-left: 4px;
+  letter-spacing: 0.12em;
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.regime.neut { color: var(--amber); }
+
 td.smas { text-align: right; }
 
 .sma {

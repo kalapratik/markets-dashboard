@@ -447,7 +447,62 @@ function bookRow(row, bench) {
     tr.append(el("td", move.cls, move.text));
   }
   tr.append(rangeCell(row), sparkCell(row.spark));
+  tr.append(smaCell(row));
   return tr;
+}
+
+function fmtBreadthPct(value) {
+  if (value == null || Number.isNaN(value)) return "—";
+  return `${value.toFixed(0)}%`;
+}
+
+function smaBadge(label, flag, decimals) {
+  const badge = el("span", "sma");
+  if (!flag) {
+    badge.classList.add("na");
+    badge.textContent = label;
+    badge.title = `${label} SMA unavailable`;
+    return badge;
+  }
+  badge.classList.add(flag.above ? "up" : "down");
+  badge.textContent = label;
+  const dist = flag.dist == null ? "—" : fmtPct(flag.dist);
+  badge.title = `${label} SMA ${fmtLast(flag.value, decimals)} · ${dist} from SMA`;
+  return badge;
+}
+
+function smaCell(row) {
+  const td = el("td", "smas");
+  if (row.line !== "equity") {
+    td.append(el("span", "flat", "—"));
+    return td;
+  }
+  const decimals = row.decimals == null ? 2 : row.decimals;
+  td.append(smaBadge("50D", row.sma50, decimals), smaBadge("200D", row.sma200, decimals));
+  return td;
+}
+
+function breadthStrip(data) {
+  const strip = el("div", "breadth");
+  const book = data.breadth || {};
+  for (const [key, label] of [["d50", "> 50D SMA"], ["d200", "> 200D SMA"]]) {
+    const line = el("div", "line");
+    line.append(el("span", "k", label));
+    const block = book[key] || {};
+    const equal = block.equal || {};
+    const weight = block.weight || {};
+    const eq = el("span", "item");
+    eq.append(el("span", "sym", "EQ"));
+    const count = equal.eligible ? `${equal.above}/${equal.eligible}` : "—";
+    eq.append(el("span", "px", count));
+    eq.append(el("span", "chg", fmtBreadthPct(equal.pct)));
+    const wt = el("span", "item");
+    wt.append(el("span", "sym", "WGT"));
+    wt.append(el("span", "chg", fmtBreadthPct(weight.pct)));
+    line.append(eq, wt);
+    strip.append(line);
+  }
+  return strip;
 }
 
 function renderBook(name, data) {
@@ -461,7 +516,7 @@ function renderBook(name, data) {
   const table = document.createElement("table");
   const head = document.createElement("thead");
   const hr = document.createElement("tr");
-  for (const label of ["NAME", "WGT", "LAST", "1D", "1W", "1M", "YTD", "52W", "3M"]) {
+  for (const label of ["NAME", "WGT", "LAST", "1D", "1W", "1M", "YTD", "52W", "3M", "SMA"]) {
     hr.append(el("th", null, label));
   }
   head.append(hr);
@@ -471,7 +526,7 @@ function renderBook(name, data) {
   for (const row of data.rows || []) body.append(bookRow(row, bench));
   table.append(head, body);
   scroller.append(table);
-  panel.append(title, scroller);
+  panel.append(title, breadthStrip(data), scroller);
   host.append(panel);
 }
 

@@ -345,6 +345,70 @@ def change(last: float, previous, kind: str):
     return (last / previous - 1.0) * 100.0
 
 
+def sma_flag(bars: list, window: int) -> dict | None:
+    """Simple moving average of the last `window` closes, or None if history is short."""
+    closes = [value for _, value in bars if value]
+    if len(closes) < window:
+        return None
+    average = sum(closes[-window:]) / window
+    last = closes[-1]
+    if not average:
+        return None
+    return {
+        "value": average,
+        "above": last > average,
+        "dist": (last / average - 1.0) * 100.0,
+    }
+
+
+def attach_sma(row: dict, bars: list | None) -> None:
+    """Write 50D and 200D flags. Short histories stay null and are not treated as below."""
+    decimals = row.get("decimals")
+    if decimals is None:
+        decimals = 2
+    for window, key in ((50, "sma50"), (200, "sma200")):
+        flag = sma_flag(bars or [], window)
+        if flag is None:
+            row[key] = None
+            continue
+        row[key] = {
+            "value": clean(flag["value"], decimals),
+            "above": flag["above"],
+            "dist": clean(flag["dist"], 4),
+        }
+
+
+def breadth(rows: list) -> dict:
+    """Equal-weight and weight-weight share of priced equities above each SMA.
+
+    A name with a null flag is left out of that SMA's denominator. Weight
+    breadth divides by the eligible equity weight only, so cash offsets do
+    not enter the percentage.
+    """
+    summary = {}
+    for key, field in (("d50", "sma50"), ("d200", "sma200")):
+        eligible = [
+            row
+            for row in rows
+            if row.get("line") == "equity" and row.get("last") is not None and row.get(field)
+        ]
+        above = [row for row in eligible if row[field].get("above")]
+        weight_eligible = sum(row.get("weight") or 0.0 for row in eligible)
+        weight_above = sum(row.get("weight") or 0.0 for row in above)
+        summary[key] = {
+            "equal": {
+                "above": len(above),
+                "eligible": len(eligible),
+                "pct": None if not eligible else round(len(above) / len(eligible) * 100.0, 2),
+            },
+            "weight": {
+                "pct": None if not weight_eligible else round(weight_above / weight_eligible * 100.0, 2),
+                "eligibleWeight": round(weight_eligible, 4),
+            },
+        }
+    return summary
+
+
 def metrics(bars: list, as_of: date, kind: str) -> dict:
     usable = [(d, v) for d, v in bars if d <= as_of]
     if not usable:
@@ -632,6 +696,27 @@ def self_test() -> None:
     assert kept[-1][0] == bars[-1][0]
     filtered = metrics(bars + [(as_of + timedelta(days=1), 999.0)], as_of, "price")
     assert filtered["last"] == bars[-1][1]
+    short = [(date(2026, 1, 2) + timedelta(days=i), 10.0 + i) for i in range(40)]
+    assert sma_flag(short, 50) is None
+    rising = [(date(2026, 1, 2) + timedelta(days=i), float(i + 1)) for i in range(50)]
+    flag = sma_flag(rising, 50)
+    assert flag is not None and flag["above"] is True
+    assert abs(flag["value"] - 25.5) < 1e-9
+    flat = [(date(2026, 1, 2) + timedelta(days=i), 10.0) for i in range(50)]
+    assert sma_flag(flat, 50)["above"] is False
+    sample = [
+        {"line": "fund", "last": 10, "weight": None, "sma50": {"above": True}, "sma200": {"above": True}},
+        {"line": "equity", "last": 10, "weight": 60.0, "sma50": {"above": True}, "sma200": {"above": False}},
+        {"line": "equity", "last": 10, "weight": 40.0, "sma50": {"above": False}, "sma200": None},
+        {"line": "equity", "last": None, "weight": 5.0, "sma50": None, "sma200": None},
+        {"line": "cash", "last": None, "weight": -20.0, "sma50": None, "sma200": None},
+    ]
+    stats = breadth(sample)
+    assert stats["d50"]["equal"] == {"above": 1, "eligible": 2, "pct": 50.0}
+    assert stats["d50"]["weight"]["pct"] == 60.0
+    assert stats["d200"]["equal"] == {"above": 0, "eligible": 1, "pct": 0.0}
+    assert stats["d200"]["weight"]["pct"] == 0.0
+    assert stats["d200"]["weight"]["eligibleWeight"] == 60.0
     print("self-test ok")
 
 

@@ -276,6 +276,41 @@ td.name { width: 32%; }
 .spark.up polyline { stroke: var(--up); }
 .spark.down polyline { stroke: var(--down); }
 
+.breadth {
+  padding: 6px 8px 7px;
+  border-bottom: 1px solid var(--line);
+}
+
+.breadth .chg { color: var(--text); }
+
+td.smas { text-align: right; }
+
+.sma {
+  display: inline-block;
+  min-width: 3.4em;
+  margin-left: 4px;
+  padding: 0 3px;
+  border: 1px solid var(--line);
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  text-align: center;
+}
+
+.sma.up {
+  color: var(--up);
+  border-color: #1f6b4a;
+}
+
+.sma.down {
+  color: var(--down);
+  border-color: #7a3038;
+}
+
+.sma.na {
+  color: var(--faint);
+  border-color: #2a3541;
+}
+
 #status {
   padding: 18px 12px;
   color: var(--amber);
@@ -380,7 +415,7 @@ td.flow .pct { font-size: 10px; }
 #view-flows table { min-width: 920px; }
 #view-dram table,
 #view-ncld table,
-#view-soxx table { min-width: 760px; }
+#view-soxx table { min-width: 860px; }
 
 .chartwrap, .netwrap { position: relative; }
 

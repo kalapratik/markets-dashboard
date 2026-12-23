@@ -33,6 +33,8 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from fetch_dram import pin_price_date, prior_weekday  # noqa: E402
 from fetch_markets import (  # noqa: E402
     NY,
+    attach_sma,
+    breadth,
     clean,
     fetch_yahoo,
     make_opener,
@@ -243,6 +245,8 @@ def blank_row(info: dict) -> dict:
         "low52": None,
         "high52": None,
         "spark": [],
+        "sma50": None,
+        "sma200": None,
     }
 
 
@@ -326,6 +330,7 @@ def price_rows(rows: list) -> tuple[list, list, dict]:
                     "spark": [clean(value) for value in stats["spark"]],
                 }
             )
+            attach_sma(row, bars)
         priced.append(row)
     return priced, failures, {"bars": fund_bars, "series": series}
 
@@ -333,7 +338,7 @@ def price_rows(rows: list) -> tuple[list, list, dict]:
 def build() -> dict:
     holdings, meta = download()
     rows, failures, priced = price_rows(holdings)
-    matched, source = pin_price_date(holdings, priced.get("series") or {})
+    matched, source = pin_price_date(holdings, priced.get("series") or {}, meta["fileDate"])
     if matched is None:
         as_of = meta["fileDate"] if meta["fileDate"].weekday() < 5 else prior_weekday(meta["fileDate"])
         as_of_source = "holdings-date"
@@ -358,6 +363,7 @@ def build() -> dict:
         "pageLabel": "iShares Semiconductor ETF",
         "footerNote": "Money-market, futures, collateral and cash are unpriced.",
         "rows": rows,
+        "breadth": breadth(rows),
         "unmapped": [],
         "failures": failures,
     }

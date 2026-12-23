@@ -33,6 +33,8 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from fetch_markets import (  # noqa: E402
     NY,
+    attach_sma,
+    breadth,
     clean,
     fetch_yahoo,
     make_opener,
@@ -364,8 +366,13 @@ def parse_holdings(text: str, account: str) -> tuple[list, dict]:
     return rows, meta
 
 
-def pin_price_date(rows: list, series: dict) -> tuple[date | None, str]:
-    """Match a US holding's file price to a Yahoo close. That close is the weight date."""
+def pin_price_date(rows: list, series: dict, file_date: date | None = None) -> tuple[date | None, str]:
+    """Match a US holding's file price to a Yahoo close. That close is the weight date.
+
+    Only sessions within a week of the holdings file date can win. A close from
+    months earlier can sit inside the price tolerance by coincidence and must
+    not become the weight date.
+    """
     votes = []
     for row in rows:
         if row.get("line") != "equity" or row.get("ccy") != "USD":
@@ -377,6 +384,8 @@ def pin_price_date(rows: list, series: dict) -> tuple[date | None, str]:
         best = None
         for session, value in bars:
             if not value:
+                continue
+            if file_date is not None and abs((session - file_date).days) > 7:
                 continue
             err = abs(value - px) / abs(px)
             if best is None or err < best[0]:
@@ -407,6 +416,8 @@ def blank_row(info: dict) -> dict:
         "low52": None,
         "high52": None,
         "spark": [],
+        "sma50": None,
+        "sma200": None,
     }
     if info.get("viaSwap"):
         row["viaSwap"] = True
@@ -451,7 +462,7 @@ def fund_row(bars: list | None) -> dict:
 
 
 def _attach_pin(holdings: list, series: dict, fund_bars: dict, file_date: date) -> None:
-    matched, source = pin_price_date(holdings, series)
+    matched, source = pin_price_date(holdings, series, file_date)
     if matched is None:
         fund_bars["asOf"] = prior_weekday(file_date)
         fund_bars["asOfSource"] = "prior-weekday"
@@ -524,6 +535,7 @@ def price_rows(rows: list, fund_bars: dict) -> tuple[list, list]:
                     "spark": [clean(value) for value in stats["spark"]],
                 }
             )
+            attach_sma(row, bars)
         priced.append(row)
     return priced, failures
 
@@ -552,6 +564,7 @@ def build() -> dict:
         "pageLabel": FUND["pageLabel"],
         "footerNote": "Swaps are folded into the underlying. Money-market, FX and cash are unpriced.",
         "rows": rows,
+        "breadth": breadth(rows),
         "unmapped": meta.get("unmapped") or [],
         "failures": failures,
     }
@@ -581,6 +594,11 @@ def select_fund() -> None:
 def self_test() -> None:
     assert prior_weekday(date(2026, 11, 30)) == date(2026, 11, 27)
     assert prior_weekday(date(2026, 12, 2)) == date(2026, 12, 1)
+    stale_bars = [(date(2026, 10, 19), 352.02), (date(2026, 12, 21), 366.45)]
+    stale_row = {"id": "WDC", "line": "equity", "ccy": "USD", "filePrice": 351.5}
+    assert pin_price_date([stale_row], {"WDC": stale_bars}, date(2026, 12, 23)) == (None, "prior-weekday")
+    fresh_bars = [(date(2026, 12, 21), 366.45), (date(2026, 12, 22), 351.5)]
+    assert pin_price_date([stale_row], {"WDC": fresh_bars}, date(2026, 12, 23)) == (date(2026, 12, 22), "yahoo-price-match")
     assert parse_weight("15.27%", "1", "10") == 15.27
     assert abs(parse_weight("", "1527", "10000") - 15.27) < 1e-9
     assert map_listing("005930 KS") == ("005930.KS", "KRW", "005930")

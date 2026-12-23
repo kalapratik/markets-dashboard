@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Refresh markets, DRAM holdings, and ETF flows.
+"""Refresh markets, ETF holdings, and ETF flows.
 
 Each fetcher writes one file and leaves that file untouched when it fails.
 A failing source does not stop the others. The process exits 0 when at least
@@ -14,9 +14,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 STEPS = (
-    ("markets", "fetch_markets.py"),
-    ("dram", "fetch_dram.py"),
-    ("flows", "fetch_flows.py"),
+    ("markets", ("fetch_markets.py",)),
+    ("dram", ("fetch_dram.py",)),
+    ("ncld", ("fetch_dram.py", "--fund", "ncld")),
+    ("soxx", ("fetch_soxx.py",)),
+    ("flows", ("fetch_flows.py",)),
 )
 
 
@@ -24,7 +26,7 @@ def main() -> None:
     self_test = "--self-test" in sys.argv
     codes: dict[str, int] = {}
     for name, script in STEPS:
-        cmd = [sys.executable, str(ROOT / "scripts" / script)]
+        cmd = [sys.executable, str(ROOT / "scripts" / script[0]), *script[1:]]
         if self_test:
             cmd.append("--self-test")
         print(f"== {name}", flush=True)

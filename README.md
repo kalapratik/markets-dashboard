@@ -1,8 +1,8 @@
 # Markets
 
-EOD desk for US equities, sectors, global indices, rates, FX, commodities, and crypto, plus DRAM holdings and US sector ETF creations. Prior-session closes, not a live feed. Static site on GitHub Pages. No API keys, no server, no paid data.
+EOD desk for US equities, sectors, global indices, rates, FX, commodities, and crypto, plus DRAM, NCLD, and SOXX holdings and US sector ETF creations. Prior-session closes, not a live feed. Static site on GitHub Pages. No API keys, no server, no paid data.
 
-Tabs are hash links: Main (`#main`), DRAM (`#dram`), ETF Flows (`#flows`). The page reads `site/data/markets.json` on load. DRAM and flows load the first time that tab opens. A scheduled workflow rewrites the three files after the US cash close and commits them. The ticker list lives in [`universe.json`](universe.json). The sector flow basket lives in [`flows_basket.json`](flows_basket.json).
+Tabs are hash links: Main (`#main`), DRAM (`#dram`), NCLD (`#ncld`), SOXX (`#soxx`), ETF Flows (`#flows`). The page reads `site/data/markets.json` on load. Holdings and flows load the first time that tab opens. A scheduled workflow rewrites the data files after the US cash close and commits them. The ticker list lives in [`universe.json`](universe.json). The sector flow basket lives in [`flows_basket.json`](flows_basket.json).
 
 Published site: <https://kalapratik.github.io/markets-dashboard/>
 
@@ -12,7 +12,7 @@ Do these two clicks or the workflows cannot publish or commit.
 
 1. **Pages.** Repo **Settings → Pages → Build and deployment → Source: GitHub Actions**. Save. The deploy workflow publishes the `site/` directory. After the first successful run the site is at <https://kalapratik.github.io/markets-dashboard/>. If the first run fails because Pages was still off, use **Actions → Deploy GitHub Pages → Run workflow** once the source is set.
 
-2. **Actions write.** Repo **Settings → Actions → General → Workflow permissions → Read and write permissions**. Save. The refresh job commits `site/data/markets.json`, `site/data/dram.json`, and `site/data/flows.json` as `github-actions[bot]`. The workflow file already requests `contents: write`; this setting is what lets that request through. Leave the default branch unprotected, or allow that bot to push to `main`. A protected `main` with no bypass will reject the data commit.
+2. **Actions write.** Repo **Settings → Actions → General → Workflow permissions → Read and write permissions**. Save. The refresh job commits `site/data/markets.json`, `site/data/dram.json`, `site/data/ncld.json`, `site/data/soxx.json`, and `site/data/flows.json` as `github-actions[bot]`. The workflow file already requests `contents: write`; this setting is what lets that request through. Leave the default branch unprotected, or allow that bot to push to `main`. A protected `main` with no bypass will reject the data commit.
 
 Actions themselves are on by default. The snapshot already in the repo is enough for the first deploy. You do not have to wait for the cron.
 
@@ -22,7 +22,7 @@ To refresh immediately: **Actions → Refresh market data → Run workflow** (br
 
 `Refresh market data` runs weekdays at 22:30 UTC (5:30pm ET in winter, 6:30pm ET in summer), plus any manual run. It fetches, commits when a data file changed, then deploys that commit to Pages. A push from the workflow token does not start the `push` trigger on `Deploy GitHub Pages`, so the refresh workflow calls the deploy itself. A normal push to `main` still starts `Deploy GitHub Pages` on its own.
 
-Each file is independent. The markets fetch still refuses to replace `site/data/markets.json` when fewer than 60% of names price. DRAM leaves `site/data/dram.json` in place when the holdings file cannot be read. Flows leaves `site/data/flows.json` in place when the basket cannot be read. One of those failing does not stop the others. Names that failed on a successful markets run show in the page footer.
+Each file is independent. The markets fetch still refuses to replace `site/data/markets.json` when fewer than 60% of names price. DRAM, NCLD, and SOXX each leave their last JSON in place when that holdings file cannot be read. Flows leaves `site/data/flows.json` in place when the basket cannot be read. One of those failing does not stop the others. Names that failed on a successful markets run show in the page footer.
 
 ## Add a ticker
 
@@ -55,11 +55,15 @@ python3 scripts/refresh.py
 python3 -m http.server -d site 8000
 ```
 
-`refresh.py` runs the three fetchers. One of them can be run alone: `scripts/fetch_markets.py`, `scripts/fetch_dram.py`, `scripts/fetch_flows.py`. Open `http://127.0.0.1:8000`. The fetch scripts are stdlib only. ETF flow responses cache for 18 hours under `scripts/.cache/etfiq` (gitignored). `fetch_flows.py --no-cache` ignores that cache.
+`refresh.py` runs the fetchers. One of them can be run alone: `scripts/fetch_markets.py`, `scripts/fetch_dram.py`, `scripts/fetch_dram.py --fund ncld`, `scripts/fetch_soxx.py`, `scripts/fetch_flows.py`. Open `http://127.0.0.1:8000`. The fetch scripts are stdlib only. ETF flow responses cache for 18 hours under `scripts/.cache/etfiq` (gitignored). `fetch_flows.py --no-cache` ignores that cache.
 
 ## DRAM
 
-The DRAM tab is the Roundhill Memory ETF (Cboe BZX). The nightly job reads Roundhill's daily Filepoint holdings CSV and keeps the DRAM account. Total-return swaps are restated as the underlying stock (CUSIP and SEDOL overrides for Micron, Samsung, SK hynix, and CXMT, otherwise the listing ticker in the swap line). A name held both directly and through a swap is one row, weights added, with a small SWP mark. T-bills are omitted. Listed equities are priced on Yahoo. Korea, Taiwan, Japan, Hong Kong, Shanghai, and Shenzhen map to `.KS`, `.TW`, `.T`, `.HK`, `.SS`, and `.SZ`. Returns are in the local listing currency. Money-market, FX, and cash lines stay unpriced under the equities. An unmapped swap is kept on the page and printed in the fetch log. The holdings as-of date is the session whose US close matches the file's prices, and the page keeps showing that date if a later file cannot be read.
+The DRAM tab is the Roundhill Memory ETF (Cboe BZX). The NCLD tab is the Roundhill Neocloud ETF (NASDAQ). Both read the same Roundhill daily Filepoint holdings CSV and keep one account. Total-return swaps are restated as the underlying stock (CUSIP and SEDOL overrides for Micron, Samsung, SK hynix, CXMT, CoreWeave, and Nebius, otherwise the listing ticker in the swap line). A name held both directly and through a swap is one row, weights added, with a small SWP mark. T-bills are omitted. Listed equities are priced on Yahoo. Korea, Taiwan, Japan, Hong Kong, Shanghai, and Shenzhen map to `.KS`, `.TW`, `.T`, `.HK`, `.SS`, and `.SZ`. A Korean code Yahoo does not list on `.KS` is retried as `.KQ`. Returns are in the local listing currency. Money-market, FX, and cash lines stay unpriced under the equities. An unmapped swap is kept on the page and printed in the fetch log. The holdings as-of date is the session whose US close matches the file's prices, and the page keeps showing that date if a later file cannot be read.
+
+## SOXX
+
+The SOXX tab is the iShares Semiconductor ETF (NASDAQ). The nightly job reads the issuer CSV at `https://www.ishares.com/us/products/239705/x/latest-holdings.csv`. That URL returns the holdings file to a plain GET. The older iShares `.ajax?fileType=csv` links return an HTML page, so they are not used. If the issuer file cannot be read, the job falls back to the ETFIQ holdings book at `https://etfiq.com/data/books/soxx.json`. Every equity is listed by weight and priced on Yahoo. Money-market, futures, collateral, and cash lines stay unpriced under the equities. T-bills are omitted if they appear. Cash-collateral tickers such as `GS` and `JPM` are classified from the asset class, so they are not priced as those stocks.
 
 ## ETF flows
 
@@ -91,7 +95,9 @@ ETF returns use Yahoo adjusted closes. Futures are the front-month Yahoo series 
 - FRED graph CSV (`DGS2`, `DGS10`, `DGS30`), no key, fallback only
 - CoinGecko market chart, no key, crypto fallback only
 - CME `CNH=F` via Yahoo, only if the USD/CNH spot file fails
-- Roundhill daily Filepoint holdings CSV, for the DRAM account
+- Roundhill daily Filepoint holdings CSV, for the DRAM and NCLD accounts
+- iShares SOXX holdings CSV, no key: `https://www.ishares.com/us/products/239705/x/latest-holdings.csv`
+- ETFIQ SOXX holdings book, fallback only: `https://etfiq.com/data/books/soxx.json`
 - ETFIQ computed fund flows, no key, with attribution: [ETFIQ](https://etfiq.com/flows/)
 
 Stooq was checked and rejected: it returns a bot wall instead of a CSV.

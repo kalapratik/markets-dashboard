@@ -71,7 +71,9 @@ The ETF Flows tab sums creations and redemptions for the sector basket in [`flow
 
 ## What the columns are
 
-Aligned to the anchor session (`SPY`). Anything dated after that session is ignored, so a next-day futures or crypto bar does not sit next to the prior equity close. If you run the script while US cash is still open (before 16:15 America/New_York, weekdays), today's partial US bar is dropped and the as-of date stays on the prior session.
+Aligned to the anchor session (`SPY`). Anything dated after that session is ignored, so a next-day futures or crypto bar does not sit next to the prior equity close. If you run the script while US cash is still open (before 16:15 America/New_York, weekdays), today's partial US bar is dropped and the as-of date stays on the prior session. On the early-close sessions of 27 Nov 2026 and 24 Dec 2026, that cutoff is 13:15.
+
+Yahoo sometimes publishes the latest daily bar with a null close after the session has finished, while `meta.regularMarketPrice` already holds that session's price. The fetch fills that null bar from the meta price only when `regularMarketTime` falls on the bar's session date in the exchange timezone and the regular session has ended. An intraday price is not stored as a close. When Yahoo later publishes the bar, that close is used. A name whose meta timestamp is still on an earlier session stays on that earlier close.
 
 | Column | Prices | Yields |
 | --- | --- | --- |

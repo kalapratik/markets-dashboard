@@ -26,7 +26,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      # Markets, DRAM holdings, and ETF flows each write one file.
+      # Markets, DRAM, NCLD, SOXX, and ETF flows each write one file.
       # A source that fails leaves its last good file and does not stop the others.
       - name: Fetch EOD snapshot
         run: python3 scripts/refresh.py
@@ -36,7 +36,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add site/data/markets.json site/data/dram.json site/data/flows.json
+          git add site/data/markets.json site/data/dram.json site/data/ncld.json site/data/soxx.json site/data/flows.json
           if git diff --staged --quiet; then
             echo "No change in snapshot"
           else

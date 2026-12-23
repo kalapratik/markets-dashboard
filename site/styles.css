@@ -308,6 +308,8 @@ td.name { width: 32%; }
 }
 
 #view-dram,
+#view-ncld,
+#view-soxx,
 #view-flows {
   display: flex;
   flex-direction: column;
@@ -376,7 +378,9 @@ td.flow .pct { font-size: 10px; }
 }
 
 #view-flows table { min-width: 920px; }
-#view-dram table { min-width: 760px; }
+#view-dram table,
+#view-ncld table,
+#view-soxx table { min-width: 760px; }
 
 .chartwrap, .netwrap { position: relative; }
 
@@ -527,4 +531,11 @@ footer .miss {
   header { flex-direction: column; align-items: flex-start; }
   .asof { text-align: left; }
   #grid { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 640px) {
+  #tabs a {
+    letter-spacing: 0.08em;
+    padding: 7px 8px 6px;
+  }
 }

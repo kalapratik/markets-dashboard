@@ -27,10 +27,14 @@ const SECTOR_COLOR = {
 
 let tab = "main";
 let marketsData = null;
-let dramData = null;
 let flowsData = null;
-let dramState = "idle";
 let flowsState = "idle";
+const BOOKS = {
+  dram: { file: "data/dram.json", title: "DRAM · ROUNDHILL MEMORY", data: null, state: "idle" },
+  ncld: { file: "data/ncld.json", title: "NCLD · ROUNDHILL NEOCLOUD", data: null, state: "idle" },
+  soxx: { file: "data/soxx.json", title: "SOXX · ISHARES SEMICONDUCTOR", data: null, state: "idle" },
+};
+const VIEW_TABS = ["main", "dram", "ncld", "soxx", "flows"];
 let flowHorizon = "cum3m";
 let netWindow = "w1";
 const SVGNS = "http://www.w3.org/2000/svg";
@@ -148,7 +152,7 @@ function addItem(line, label, lastText, move, tag) {
 
 function tabFromHash() {
   const name = (location.hash || "#main").replace("#", "");
-  if (name === "dram" || name === "flows") return name;
+  if (name === "dram" || name === "ncld" || name === "soxx" || name === "flows") return name;
   return "main";
 }
 
@@ -161,7 +165,13 @@ function renderHeader(data) {
   asof.append(el("div", "date", fmtDate(data.asOf)));
   asof.append(el("div", "sub", `US CASH CLOSE · UPDATED ${fmtStamp(data.generatedAt)}`));
   header.append(brand, asof);
-  const titles = { main: "MARKETS", dram: "MARKETS · DRAM", flows: "MARKETS · ETF FLOWS" };
+  const titles = {
+    main: "MARKETS",
+    dram: "MARKETS · DRAM",
+    ncld: "MARKETS · NCLD",
+    soxx: "MARKETS · SOXX",
+    flows: "MARKETS · ETF FLOWS",
+  };
   document.title = `${titles[tab] || "MARKETS"} · ${fmtDate(data.asOf)}`;
 }
 
@@ -334,7 +344,7 @@ function renderFooter(data) {
   ));
 }
 
-function renderDramFooter(data) {
+function renderBookFooter(data) {
   const foot = document.getElementById("foot");
   foot.replaceChildren();
   if (data.unmapped && data.unmapped.length) {
@@ -345,13 +355,14 @@ function renderDramFooter(data) {
   }
   const line = el("div");
   line.append("Weights: ");
-  const file = el("a", null, "Roundhill daily holdings");
+  const file = el("a", null, data.sourceLabel || "Holdings file");
   file.href = data.source;
   file.target = "_blank";
   file.rel = "noopener";
   line.append(file);
-  line.append(`, as of ${fmtDate(data.asOf)}. Returns: Yahoo chart, local currency. Swaps are folded into the underlying. Money-market, FX and cash are unpriced. `);
-  const page = el("a", null, "Roundhill Memory ETF");
+  const note = data.footerNote ? ` ${data.footerNote}` : "";
+  line.append(`, as of ${fmtDate(data.asOf)}. Returns: Yahoo chart, local currency.${note} `);
+  const page = el("a", null, data.pageLabel || data.name || "Fund");
   page.href = data.fundPage;
   page.target = "_blank";
   page.rel = "noopener";
@@ -383,14 +394,14 @@ function renderFlowsFooter(data) {
 
 function paintFooter() {
   if (tab === "flows" && flowsData) renderFlowsFooter(flowsData);
-  else if (tab === "dram" && dramData) renderDramFooter(dramData);
+  else if (BOOKS[tab] && BOOKS[tab].data) renderBookFooter(BOOKS[tab].data);
   else if (tab === "main" && marketsData) renderFooter(marketsData);
   else document.getElementById("foot").replaceChildren();
 }
 
 function showTab(name) {
   tab = name;
-  for (const id of ["main", "dram", "flows"]) {
+  for (const id of VIEW_TABS) {
     document.getElementById(`view-${id}`).hidden = id !== name;
     const link = document.querySelector(`#tabs a[data-tab="${id}"]`);
     if (link) link.classList.toggle("on", id === name);
@@ -399,7 +410,7 @@ function showTab(name) {
     renderStrip(marketsData);
     renderGrid(marketsData);
   }
-  if (name === "dram") loadDram();
+  if (BOOKS[name]) loadBook(name);
   if (name === "flows") loadFlows();
   if (marketsData) renderHeader(marketsData);
   paintFooter();
@@ -439,11 +450,11 @@ function bookRow(row, bench) {
   return tr;
 }
 
-function renderDram(data) {
-  const host = document.getElementById("view-dram");
+function renderBook(name, data) {
+  const host = document.getElementById(`view-${name}`);
   host.replaceChildren();
   const panel = el("section", "panel");
-  const title = el("h2", null, "DRAM · ROUNDHILL MEMORY");
+  const title = el("h2", null, BOOKS[name].title);
   const bits = [`${data.count} LINES`, fmtAum(data.netAssets), `WEIGHTS ${fmtDate(data.asOf)}`];
   title.append(el("span", "note", bits.join(" · ")));
   const scroller = el("div", "scroller");
@@ -464,27 +475,28 @@ function renderDram(data) {
   host.append(panel);
 }
 
-async function loadDram() {
-  if (dramState === "loading") return;
-  if (dramState === "ready" && dramData) {
-    renderDram(dramData);
+async function loadBook(name) {
+  const book = BOOKS[name];
+  if (!book || book.state === "loading") return;
+  if (book.state === "ready" && book.data) {
+    renderBook(name, book.data);
     paintFooter();
     return;
   }
-  dramState = "loading";
-  renderStatus("LOADING", document.getElementById("view-dram"));
+  book.state = "loading";
+  renderStatus("LOADING", document.getElementById(`view-${name}`));
   try {
-    const res = await fetch("data/dram.json", { cache: "no-store" });
+    const res = await fetch(book.file, { cache: "no-store" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    dramData = await res.json();
-    dramState = "ready";
-    if (tab === "dram") {
-      renderDram(dramData);
+    book.data = await res.json();
+    book.state = "ready";
+    if (tab === name) {
+      renderBook(name, book.data);
       paintFooter();
     }
   } catch (err) {
-    dramState = "error";
-    if (tab === "dram") renderStatus(`NO HOLDINGS · ${err.message}`, document.getElementById("view-dram"));
+    book.state = "error";
+    if (tab === name) renderStatus(`NO HOLDINGS · ${err.message}`, document.getElementById(`view-${name}`));
   }
 }
 

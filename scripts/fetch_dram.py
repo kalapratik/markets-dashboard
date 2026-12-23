@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
-"""Roundhill Memory ETF (DRAM) holdings and local-currency returns.
+"""Roundhill ETF holdings and local-currency returns.
 
 The issuer posts one daily Filepoint CSV for every Roundhill fund:
 
     https://www.roundhillinvestments.com/assets/data/FilepointRoundhill.40RU.RU_Holdings_MMDDYYYY.csv
 
-This script keeps the DRAM account. Total-return swaps are restated as the
-underlying stock and merged with a direct holding of that name, weights
-added. T-bills are dropped. Listed equities are priced on Yahoo in the local
-listing currency. Money-market funds, FX, and cash stay unpriced, under the
-equities. An unmapped swap is kept and logged.
+This script keeps one account. Default is DRAM, written to site/data/dram.json.
+`--fund ncld` keeps the NCLD account and writes site/data/ncld.json.
+Total-return swaps are restated as the underlying stock and merged with a
+direct holding of that name, weights added. T-bills are dropped. Listed
+equities are priced on Yahoo in the local listing currency. A Korean code
+that Yahoo does not list as `.KS` is retried as `.KQ`. Money-market funds,
+FX, and cash stay unpriced, under the equities. An unmapped swap is kept
+and logged.
 
-A missing or unreadable holdings file leaves site/data/dram.json in place.
+A missing or unreadable holdings file leaves that fund's last JSON in place.
 """
 
 from __future__ import annotations
@@ -39,14 +42,35 @@ from fetch_markets import (  # noqa: E402
     trim_partial_cash,
 )
 
-OUTPUT = ROOT / "site" / "data" / "dram.json"
 CSV_URL = (
     "https://www.roundhillinvestments.com/assets/data/"
     "FilepointRoundhill.40RU.RU_Holdings_{stamp}.csv"
 )
-FUND_PAGE = "https://www.roundhillinvestments.com/etf/dram/"
 UA = "markets-dashboard/1.0 (+https://github.com/kalapratik/markets-dashboard; dram holdings)"
 LOOKBACK_DAYS = 16
+FUNDS = {
+    "dram": {
+        "account": "DRAM",
+        "output": ROOT / "site" / "data" / "dram.json",
+        "symbol": "DRAM",
+        "name": "Roundhill Memory ETF",
+        "exchange": "Cboe BZX",
+        "fundPage": "https://www.roundhillinvestments.com/etf/dram/",
+        "pageLabel": "Roundhill Memory ETF",
+        "sourceLabel": "Roundhill daily holdings",
+    },
+    "ncld": {
+        "account": "NCLD",
+        "output": ROOT / "site" / "data" / "ncld.json",
+        "symbol": "NCLD",
+        "name": "Roundhill Neocloud ETF",
+        "exchange": "NASDAQ",
+        "fundPage": "https://www.roundhillinvestments.com/etf/ncld/",
+        "pageLabel": "Roundhill Neocloud ETF",
+        "sourceLabel": "Roundhill daily holdings",
+    },
+}
+FUND = FUNDS["dram"]
 
 CURRENCIES = {"USD", "KRW", "TWD", "CNY", "JPY", "HKD", "EUR", "GBP"}
 MMF_TICKERS = {"FGXXX", "SPAXX", "VMFXX", "SNAXX"}
@@ -69,6 +93,8 @@ SWAP_UNDERLYINGS = (
     {"keys": ("SAMSUNG", "6771720"), "id": "005930", "name": "Samsung Electronics", "symbol": "005930.KS", "ccy": "KRW"},
     {"keys": ("HYNIX", "6450267"), "id": "000660", "name": "SK hynix", "symbol": "000660.KS", "ccy": "KRW"},
     {"keys": ("CXMT", "CHANGXIN", "BTMTQT8"), "id": "688825", "name": "CXMT", "symbol": "688825.SS", "ccy": "CNY"},
+    {"keys": ("COREWEAVE", "21873S108"), "id": "CRWV", "name": "CoreWeave", "symbol": "CRWV", "ccy": "USD"},
+    {"keys": ("NEBIUS", "N97284108"), "id": "NBIS", "name": "Nebius Group", "symbol": "NBIS", "ccy": "USD"},
 )
 SWAP_TOKENS = {"TRS", "SWAP", "SWP"}
 SWAP_NOISE = SWAP_TOKENS | {"NM", "GS", "NMRA", "GOLD", "L", "INC", "CORP", "CORPORATION", "CO", "LTD", "THE"}
@@ -273,7 +299,7 @@ def stamp_for(day: date) -> str:
     return f"{day.month:02d}{day.day:02d}{day.year:04d}"
 
 
-def download_holdings() -> tuple[str, str, date]:
+def download_holdings(account: str) -> tuple[str, str, date]:
     import urllib.request
 
     today = datetime.now(NY).date()
@@ -294,19 +320,19 @@ def download_holdings() -> tuple[str, str, date]:
             errors.append(f"{stamp}: not a holdings csv")
             continue
         reader = csv.DictReader(io.StringIO(text))
-        rows = [row for row in reader if (row.get("Account") or "").strip() == "DRAM"]
+        rows = [row for row in reader if (row.get("Account") or "").strip() == account]
         if not rows:
-            errors.append(f"{stamp}: csv has no DRAM account")
+            errors.append(f"{stamp}: csv has no {account} account")
             continue
         return text, url, day
-    raise RuntimeError("no DRAM holdings file (" + "; ".join(errors[-4:]) + ")")
+    raise RuntimeError(f"no {account} holdings file (" + "; ".join(errors[-4:]) + ")")
 
 
-def parse_holdings(text: str) -> tuple[list, dict]:
+def parse_holdings(text: str, account: str) -> tuple[list, dict]:
     reader = csv.DictReader(io.StringIO(text))
-    raw = [row for row in reader if (row.get("Account") or "").strip() == "DRAM"]
+    raw = [row for row in reader if (row.get("Account") or "").strip() == account]
     if not raw:
-        raise RuntimeError("DRAM account missing")
+        raise RuntimeError(f"{account} account missing")
     file_date = datetime.strptime(raw[0]["Date"].strip(), "%m/%d/%Y").date()
     net_assets = float(raw[0]["NetAssets"])
     shares = float(raw[0]["SharesOutstanding"])
@@ -343,8 +369,6 @@ def pin_price_date(rows: list, series: dict) -> tuple[date | None, str]:
     votes = []
     for row in rows:
         if row.get("line") != "equity" or row.get("ccy") != "USD":
-            continue
-        if row["id"] not in {"MU", "STX", "WDC", "SNDK"}:
             continue
         bars = series.get(row["id"])
         px = row.get("filePrice")
@@ -392,16 +416,16 @@ def blank_row(info: dict) -> dict:
 
 def fund_row(bars: list | None) -> dict:
     row = {
-        "id": "DRAM",
-        "name": "Roundhill Memory ETF",
+        "id": FUND["symbol"],
+        "name": FUND["name"],
         "line": "fund",
         "kind": "price",
         "decimals": 2,
         "weight": None,
         "ccy": "USD",
-        "symbol": "DRAM",
+        "symbol": FUND["symbol"],
         "issuer": "Roundhill",
-        "exchange": "Cboe BZX",
+        "exchange": FUND["exchange"],
         "last": None,
         "lastDate": None,
         "chg": {"d1": None, "w1": None, "m1": None, "ytd": None},
@@ -444,28 +468,47 @@ def price_rows(rows: list, fund_bars: dict) -> tuple[list, list]:
     series: dict[str, list] = {}
     failures = []
     jobs = [(row["id"], row["symbol"], False) for row in rows if row.get("line") == "equity" and row.get("symbol")]
-    jobs.append(("DRAM", "DRAM", True))
+    jobs.append((FUND["symbol"], FUND["symbol"], True))
+    chosen: dict[str, str] = {}
     for ident, symbol, is_fund in jobs:
-        try:
-            bars = fetch_yahoo(opener, symbol, crumb)
-            if is_fund:
-                bars = trim_partial_cash(bars, today, closed)
-            if len(bars) < 2:
-                raise RuntimeError("not enough bars")
-            if is_fund:
-                fund_bars["bars"] = bars
-            else:
-                series[ident] = bars
-            last = bars[-1]
-            print(f"OK  {ident:<12} {symbol:<14} {last[0]}  {last[1]:.4f}", flush=True)
-        except Exception as exc:  # noqa: BLE001
-            failures.append({"id": ident, "symbol": symbol, "error": str(exc)[:200]})
-            print(f"FAIL {ident:<12} {exc}", file=sys.stderr, flush=True)
+        candidates = [symbol]
+        if symbol.endswith(".KS"):
+            candidates.append(symbol[:-3] + ".KQ")
+        last_error = None
+        bars = None
+        used = symbol
+        for candidate in candidates:
+            try:
+                bars = fetch_yahoo(opener, candidate, crumb)
+                if is_fund:
+                    bars = trim_partial_cash(bars, today, closed)
+                if len(bars) < 2:
+                    raise RuntimeError("not enough bars")
+                used = candidate
+                last_error = None
+                break
+            except Exception as exc:  # noqa: BLE001
+                last_error = exc
+                bars = None
+        if bars is None:
+            failures.append({"id": ident, "symbol": symbol, "error": str(last_error)[:200]})
+            print(f"FAIL {ident:<12} {last_error}", file=sys.stderr, flush=True)
+            time.sleep(0.05)
+            continue
+        if is_fund:
+            fund_bars["bars"] = bars
+        else:
+            series[ident] = bars
+            chosen[ident] = used
+        last = bars[-1]
+        print(f"OK  {ident:<12} {used:<14} {last[0]}  {last[1]:.4f}", flush=True)
         time.sleep(0.05)
     fund_bars["series"] = series
     priced = []
     for info in rows:
         row = blank_row(info)
+        if info["id"] in chosen:
+            row["symbol"] = chosen[info["id"]]
         bars = series.get(info["id"])
         if bars:
             stats = metrics(bars, bars[-1][0], "price")
@@ -486,8 +529,8 @@ def price_rows(rows: list, fund_bars: dict) -> tuple[list, list]:
 
 
 def build() -> dict:
-    text, url, _filename_day = download_holdings()
-    holdings, meta = parse_holdings(text)
+    text, url, _filename_day = download_holdings(FUND["account"])
+    holdings, meta = parse_holdings(text, FUND["account"])
     fund_bars: dict = {}
     rows, failures = price_rows(holdings, fund_bars)
     _attach_pin(holdings, fund_bars.get("series") or {}, fund_bars, meta["fileDate"])
@@ -498,13 +541,16 @@ def build() -> dict:
         "generatedAt": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
         "fund": fund_row(fund_bars.get("bars")),
         "issuer": "Roundhill",
-        "name": "Roundhill Memory ETF",
-        "exchange": "Cboe BZX",
+        "name": FUND["name"],
+        "exchange": FUND["exchange"],
         "netAssets": round(meta["netAssets"], 2),
         "sharesOutstanding": meta["sharesOutstanding"],
         "count": len(rows),
         "source": url,
-        "fundPage": FUND_PAGE,
+        "sourceLabel": FUND["sourceLabel"],
+        "fundPage": FUND["fundPage"],
+        "pageLabel": FUND["pageLabel"],
+        "footerNote": "Swaps are folded into the underlying. Money-market, FX and cash are unpriced.",
         "rows": rows,
         "unmapped": meta.get("unmapped") or [],
         "failures": failures,
@@ -512,10 +558,24 @@ def build() -> dict:
 
 
 def write_output(payload: dict) -> None:
-    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
-    tmp = OUTPUT.with_suffix(".json.tmp")
+    output = FUND["output"]
+    output.parent.mkdir(parents=True, exist_ok=True)
+    tmp = output.with_suffix(".json.tmp")
     tmp.write_text(to_json(payload) + "\n")
-    tmp.replace(OUTPUT)
+    tmp.replace(output)
+
+
+def select_fund() -> None:
+    global FUND
+    key = "dram"
+    if "--fund" in sys.argv:
+        index = sys.argv.index("--fund")
+        if index + 1 >= len(sys.argv):
+            raise SystemExit("usage: fetch_dram.py [--fund dram|ncld]")
+        key = sys.argv[index + 1].strip().lower()
+    if key not in FUNDS:
+        raise SystemExit(f"unknown fund {key}")
+    FUND = FUNDS[key]
 
 
 def self_test() -> None:
@@ -544,6 +604,12 @@ def self_test() -> None:
     cxmt = resolve_swap("BTMTQT8 SWP", "BTMTQT8 SWP")
     assert cxmt["symbol"] == "688825.SS" and cxmt["id"] == "688825"
     assert resolve_swap("7203 JP TRS 010101 GS", "TOYOTA MOTOR-SWAP")["symbol"] == "7203.T"
+    assert resolve_swap("21873S108 TRS 090927 NM", "CoreWeave, Inc. SWAP NM")["symbol"] == "CRWV"
+    assert resolve_swap("21873S108 TRS 090827 GS", "COREWEAVE, INC.-SWAP-GOLD-L")["id"] == "CRWV"
+    assert resolve_swap("N97284108 TRS 090927 NM", "Nebius Group N.V. SWAP NM")["symbol"] == "NBIS"
+    assert resolve_swap("N97284108 TRS 090827 GS", "NEBIUS GROUP N.V.-SWAP-GOLD-L")["id"] == "NBIS"
+    assert map_listing("3778 JP") == ("3778.T", "JPY", "3778")
+    assert map_listing("0158S0 KS") == ("0158S0.KS", "KRW", "0158S0")
     assert resolve_swap("FOOBAR TRS 010101 GS", "FOOBAR-SWAP") is None
     assert classify_line("912797VA2", "United States Treasury Bill 12/03/2026", "")["line"] == "bill"
 
@@ -581,24 +647,54 @@ def self_test() -> None:
     assert ids.index("688825") < ids.index("MMF")
     assert ids[-1] == "CASH"
     assert any(row["line"] == "swap" and row["id"].startswith("ZZZZ") for row in booked)
+
+    ncld, ncld_unmapped = collapse([
+        line("912797WD5", "United States Treasury Bill 03/04/2027", 55.97),
+        line("21873S108 TRS 090927 NM", "CoreWeave, Inc. SWAP NM", 9.47),
+        line("N97284108 TRS 090927 NM", "Nebius Group N.V. SWAP NM", 8.83),
+        line("CRWV", "CoreWeave Inc", 8.61),
+        line("21873S108 TRS 090827 GS", "COREWEAVE, INC.-SWAP-GOLD-L", 8.14),
+        line("NBIS", "Nebius Group NV", 7.34),
+        line("N97284108 TRS 090827 GS", "NEBIUS GROUP N.V.-SWAP-GOLD-L", 7.37),
+        line("3778 JP", "Sakura Internet Inc", 0.94),
+        line("0158S0 KS", "Elice Inc", 0.50),
+        line("FGXXX", "First American Government Obligations Fund", 2.39, "Y"),
+        line("Cash&Other", "Cash & Other", -58.28, "Y"),
+    ])
+    ncld_by_id = {row["id"]: row for row in ncld}
+    assert "912797WD5" not in ncld_by_id
+    assert abs(ncld_by_id["CRWV"]["weight"] - (9.47 + 8.61 + 8.14)) < 1e-9
+    assert ncld_by_id["CRWV"]["viaSwap"] is True
+    assert ncld_by_id["CRWV"]["name"] == "CoreWeave Inc"
+    assert abs(ncld_by_id["NBIS"]["weight"] - (8.83 + 7.34 + 7.37)) < 1e-9
+    assert ncld_by_id["NBIS"]["symbol"] == "NBIS"
+    assert ncld_by_id["3778"]["symbol"] == "3778.T"
+    assert ncld_by_id["0158S0"]["symbol"] == "0158S0.KS"
+    assert ncld_unmapped == []
+    ncld_ids = [row["id"] for row in ncld]
+    assert ncld_ids[0] == "CRWV"
+    assert ncld_ids.index("3778") < ncld_ids.index("MMF")
+    assert ncld_ids[-1] == "CASH"
     print("dram self-test ok")
 
 
 def main() -> None:
+    select_fund()
     if "--self-test" in sys.argv:
         self_test()
         return
+    label = FUND["account"].lower()
     try:
         payload = build()
     except Exception as exc:  # noqa: BLE001 - leave the last holdings file
-        print(f"dram failed, left the last file: {exc}", file=sys.stderr)
+        print(f"{label} failed, left the last file: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc
     if payload["count"] < 1:
-        print("dram: no holdings rows, left the last file", file=sys.stderr)
+        print(f"{label}: no holdings rows, left the last file", file=sys.stderr)
         raise SystemExit(1)
     write_output(payload)
     print(
-        f"wrote {OUTPUT.relative_to(ROOT)} asOf={payload['asOf']} "
+        f"wrote {FUND['output'].relative_to(ROOT)} asOf={payload['asOf']} "
         f"fileDate={payload['fileDate']} lines={payload['count']} fail={len(payload['failures'])}"
     )
 

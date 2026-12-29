@@ -1352,6 +1352,13 @@ function td(text, className) {
   return el("td", className || null, text);
 }
 
+function fmtMeeting(iso) {
+  if (!iso) return "n/a";
+  const [y, m, d] = iso.split("-").map(Number);
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  return `${d} ${months[m - 1]} ${y}`;
+}
+
 function px(value, digits) {
   if (value == null || Number.isNaN(value)) return "n/a";
   return Number(value).toFixed(digits == null ? 2 : digits);
@@ -1377,9 +1384,15 @@ function renderMorning(data) {
   title.title = "Banner colour is the Druckenmiller framework lean.";
   banner.append(title);
   const fed = regime.fed || {};
+  const oddsBits = [];
+  if (fed.cut) oddsBits.push(`cut ${fed.cut}%`);
+  if (fed.hold) oddsBits.push(`hold ${fed.hold}%`);
+  if (fed.hike25) oddsBits.push(`hike ${fed.hike25}%`);
+  if (fed.hike50) oddsBits.push(`hike 50bp ${fed.hike50}%`);
+  if (fed.cut25 && !fed.cut) oddsBits.push(`cut ${fed.cut25}%`);
   const fedValue = fed.cut == null
     ? "n/a"
-    : `cut ${fed.cut}% · hold ${fed.hold}% · hike25 ${fed.hike25}% · hike50 ${fed.hike50}%`;
+    : `${oddsBits.join(" / ")}${fed.moveBp == null ? "" : ` · implied ${signed(fed.moveBp, " bp")}`}${fed.meeting ? ` · ${fmtMeeting(fed.meeting)}` : ""}`;
   const regimeRows = [];
   const addRegime = (label, value, d1, w1, longer, vote, asOf, tip) => {
     const name = td(label, "name");
@@ -1388,30 +1401,30 @@ function renderMorning(data) {
     if (tip) val.title = tip;
     regimeRows.push([name, val, td(d1), td(w1), td(longer), td(vote == null ? "—" : String(vote)), td(asOf ? fmtDate(asOf) : "n/a", "date")]);
   };
-  addRegime("Fed odds", fedValue, "n/a", "n/a", fed.moveBp == null ? "n/a" : signed(fed.moveBp, " bp"), regime.votes && regime.votes.policy, fed.asOf, fed.label || "Our estimate from fed funds futures, not CME FedWatch");
+  addRegime("Fed odds", fedValue, "n/a", "n/a", "n/a", regime.votes && regime.votes.policy, fed.asOf, fed.label || "Our estimate from fed funds futures, not CME FedWatch");
   const two = regime.twoYear || {};
   addRegime("2y", two.value == null ? "n/a" : `${px(two.value)}%`, signed(two.d1Bp, " bp"), signed(two.w1Bp, " bp"), signed(two.change20dBp, " bp"), regime.votes && regime.votes.policy, two.asOf);
   const ten = regime.tenYear || {};
   addRegime("10y", ten.value == null ? "n/a" : `${px(ten.value)}%`, signed(ten.d1Bp, " bp"), signed(ten.w1Bp, " bp"), signed(ten.change20dBp, " bp"), null, ten.asOf);
-  addRegime("2s10s", regime.spreadBp == null ? "n/a" : `${regime.spreadBp} bp`, "n/a", "n/a", "n/a", null, ten.asOf);
+  const spreadMove = regime.spreadChanges || {};
+  addRegime("2s10s", regime.spreadBp == null ? "n/a" : `${regime.spreadBp} bp`, signed(spreadMove.d1Bp, " bp"), signed(spreadMove.w1Bp, " bp"), signed(spreadMove.change20dBp, " bp"), null, ten.asOf);
   const real = regime.real || {};
   addRegime("10y real", real.value == null ? "n/a" : `${px(real.value)}%`, signed(real.d1Bp, " bp"), signed(real.w1Bp, " bp"), signed(real.change20dBp, " bp"), regime.votes && regime.votes.real, real.asOf);
   const dollar = regime.dollar || {};
   addRegime("Dollar", dollar.value == null ? "n/a" : px(dollar.value), signed(dollar.d1Pct, "%"), signed(dollar.w1Pct, "%"), signed(dollar.change20dPct, "%"), regime.votes && regime.votes.dollar, dollar.asOf);
   const liq = regime.liquidity || {};
-  addRegime("Net liquidity", liq.millions == null ? "n/a" : `${(liq.millions / 1000).toFixed(0)}bn`, "n/a", signed(liq.change4wPct, "%"), signed(liq.change13wPct, "%"), regime.votes && regime.votes.liquidity, liq.asOf, "4-week change is in the 1W column. 13-week change is the vote input.");
+  addRegime("Net liquidity", liq.millions == null ? "n/a" : `${(liq.millions / 1000).toFixed(0)}bn`, "n/a", signed(liq.change1wPct, "%"), `${liq.change4wPct == null ? "n/a" : `4w ${signed(liq.change4wPct, "%")}`} · ${liq.change13wPct == null ? "n/a" : `13w ${signed(liq.change13wPct, "%")}`}`, regime.votes && regime.votes.liquidity, liq.asOf, "1W is the one-week change. 4-week and 13-week changes are labeled in the 20D column.");
   const hy = regime.hy || {};
   addRegime("HY spread", hy.value == null ? "n/a" : `${px(hy.value)}%`, signed(hy.d1Bp, " bp"), signed(hy.w1Bp, " bp"), signed(hy.change20dBp, " bp"), regime.votes && regime.votes.credit, hy.asOf);
   const breadthInfo = (data.trend && data.trend.breadth) || {};
   addRegime("NDX > 200D", regime.breadthPct == null ? "n/a" : `${regime.breadthPct}%`, "n/a", "n/a", "n/a", regime.votes && regime.votes.breadth, regime.breadthAsOf, `Price date ${regime.breadthAsOf || "n/a"}. Constituent list ${breadthInfo.listAsOf || "n/a"}.`);
   const regimeTable = morningTable(["INPUT", "VALUE", "1D", "1W", "20D", "VOTE", "DATE"], regimeRows);
   regimeTable.querySelectorAll("th").forEach((th, index) => {
-    if (index === 2 || index === 3) th.classList.add("hide-sm");
+    if (index === 2) th.classList.add("hide-sm");
     if (index === 6) th.classList.add("date");
   });
   regimeRows.forEach((cells) => {
     cells[2].classList.add("hide-sm");
-    cells[3].classList.add("hide-sm");
   });
   banner.append(regimeTable);
   banner.append(el("div", "morning-note", fed.label || "Our estimate from fed funds futures, not CME FedWatch"));
@@ -1478,14 +1491,14 @@ function renderMorning(data) {
   bookPanel.append(bookTable);
   const triggerRows = [];
   for (const trigger of book.triggers || []) {
-    if (trigger.legs) {
+    if (trigger.legs && trigger.legs.length > 1) {
       for (const leg of trigger.legs) {
         triggerRows.push([
           td(leg.symbol, "name"),
           td(px(leg.last, 2)),
           td(String(leg.level)),
           td(signed(leg.distancePct, "%")),
-          td(leg.met ? "MET" : "NOT MET", leg.met ? "up" : "down"),
+          td(leg.met ? "MET" : "NOT MET", leg.met ? "up" : "flat"),
         ]);
       }
       triggerRows.push([
@@ -1493,7 +1506,16 @@ function renderMorning(data) {
         td(""),
         td(""),
         td(""),
-        td(trigger.met == null ? "n/a" : trigger.met ? "MET" : "NOT MET", trigger.met ? "up" : "down"),
+        td(trigger.met == null ? "n/a" : trigger.met ? "MET" : "NOT MET", trigger.met ? "up" : "flat"),
+      ]);
+    } else if (trigger.legs && trigger.legs.length === 1) {
+      const leg = trigger.legs[0];
+      triggerRows.push([
+        td(trigger.label, "name"),
+        td(px(leg.last, 2)),
+        td(String(leg.level)),
+        td(signed(leg.distancePct, "%")),
+        td(leg.met ? "MET" : "NOT MET", leg.met ? "up" : "flat"),
       ]);
     } else {
       triggerRows.push([
@@ -1501,7 +1523,7 @@ function renderMorning(data) {
         td(trigger.value == null ? "n/a" : String(trigger.value)),
         td(trigger.level == null ? "n/a" : String(trigger.level)),
         td(signed(trigger.distancePct, "%")),
-        td(trigger.met == null ? "n/a" : trigger.met ? "MET" : "NOT MET", trigger.met ? "up" : "down"),
+        td(trigger.met == null ? "n/a" : trigger.met ? "MET" : "NOT MET", trigger.met ? "up" : "flat"),
       ]);
       if (trigger.stop != null) {
         const stopDist = trigger.value == null ? null : Math.round((trigger.value / trigger.stop - 1) * 10000) / 100;

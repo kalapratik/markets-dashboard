@@ -576,8 +576,11 @@ def build_liquidity(opener, session, cfg) -> dict:
         if obs.weekday() != 2 or obs not in tga_map or obs not in rrp_map:
             continue
         history.append((obs, value - tga_map[obs] - rrp_map[obs] * 1000.0))
+    change_1w = None
     change_4w = None
     change_13w = None
+    if len(history) > 1 and history[-2][1]:
+        change_1w = (history[-1][1] / history[-2][1] - 1.0) * 100.0
     if len(history) > cfg["liquidity"]["changeWeeks"]:
         base = history[-1 - cfg["liquidity"]["changeWeeks"]][1]
         change_4w = None if not base else (history[-1][1] / base - 1.0) * 100.0
@@ -590,6 +593,7 @@ def build_liquidity(opener, session, cfg) -> dict:
         "walcl": walcl_pt[1],
         "tga": tga_pt,
         "rrpBillions": rrp_pt,
+        "change1wPct": None if change_1w is None else round(change_1w, 2),
         "change4wPct": None if change_4w is None else round(change_4w, 2),
         "change13wPct": None if change_13w is None else round(change_13w, 2),
         "units": "WALCL and WDTGAL millions, RRPONTSYD billions, net in millions",
@@ -720,6 +724,21 @@ def snapshot_for_diff(payload: dict) -> dict:
         "committee": payload.get("committee") or {},
         "changes": payload.get("changes") or {},
     }
+
+
+def spread_changes(two: list, ten: list, session: date) -> dict | None:
+    ten_map = dict(ten)
+    spreads = []
+    for day, value in two:
+        if day <= session and day in ten_map:
+            spreads.append((day, (ten_map[day] - value) * 100.0))
+    if len(spreads) < 2:
+        return None
+    def delta(sessions):
+        if len(spreads) <= sessions:
+            return None
+        return round(spreads[-1][1] - spreads[-1 - sessions][1], 1)
+    return {"d1Bp": delta(1), "w1Bp": delta(5), "change20dBp": delta(20)}
 
 
 def build() -> dict:
@@ -898,7 +917,7 @@ def build() -> dict:
                         raise RuntimeError(leg["symbol"])
                     ok = point[1] > leg["level"]
                     met = met and ok
-                    legs.append({"symbol": leg["symbol"], "last": clean(point[1], 2), "level": leg["level"], "met": ok, "distancePct": round((point[1] / leg["level"] - 1.0) * 100.0, 2)})
+                    legs.append({"symbol": leg["symbol"].lstrip("^"), "last": clean(point[1], 2), "level": leg["level"], "met": ok, "distancePct": round((point[1] / leg["level"] - 1.0) * 100.0, 2)})
                 trigger_rows.append({"id": trigger["id"], "label": trigger["label"], "legs": legs, "met": met})
         except Exception as exc:  # noqa: BLE001
             errors[trigger["id"]] = str(exc)
@@ -978,7 +997,7 @@ def build() -> dict:
         "twoYear": None if not two_pt else {"value": two_pt[1], "asOf": two_pt[0].isoformat(), "d1Bp": bp_change(two, 1), "w1Bp": bp_change(two, 5), "change20dBp": None if two_bp is None else round(two_bp, 1), "vote": votes["policy"]},
         "tenYear": None if not ten_pt else {"value": ten_pt[1], "asOf": ten_pt[0].isoformat(), "d1Bp": bp_change(ten, 1), "w1Bp": bp_change(ten, 5), "change20dBp": bp_change(ten, lookback)},
         "spreadBp": spread,
-        "spreadChanges": None if spread is None else {"d1Bp": None, "w1Bp": None},
+        "spreadChanges": spread_changes(two, ten, session),
         "real": None if not real_pt else {"value": real_pt[1], "asOf": real_pt[0].isoformat(), "d1Bp": bp_change(real, 1), "w1Bp": bp_change(real, 5), "change20dBp": None if real_bp is None else round(real_bp, 1), "vote": votes["real"]},
         "dollar": None if not dxy_pt else {"value": clean(dxy_pt[1], 3), "asOf": dxy_pt[0].isoformat(), "d1Pct": pct_sessions(dxy, 1), "w1Pct": pct_sessions(dxy, 5), "change20dPct": None if dxy_pct is None else round(dxy_pct, 2), "vote": votes["dollar"]},
         "liquidity": liquidity,
@@ -1000,7 +1019,7 @@ def build() -> dict:
     payload = {
         "session": session.isoformat(),
         "generatedAt": generated.isoformat().replace("+00:00", "Z"),
-        "generatedAtSydney": generated.astimezone(SYDNEY).strftime("%Y-%m-%d %H:%M %Z"),
+        "generatedAtSydney": generated.astimezone(SYDNEY).strftime("%d %b %Y %H:%M %Z").lstrip("0"),
         "slopeSessions": lookback,
         "regime": regime,
         "trend": {

@@ -1,7 +1,7 @@
 {
   "session": "2026-12-28",
-  "generatedAt": "2026-12-29T02:03:26Z",
-  "generatedAtSydney": "2026-12-29 13:03 AEDT",
+  "generatedAt": "2026-12-29T02:09:12Z",
+  "generatedAtSydney": "29 Dec 2026 13:09 AEDT",
   "slopeSessions": 20,
   "regime": {
     "colour": "amber",
@@ -53,8 +53,9 @@
     },
     "spreadBp": 19.0,
     "spreadChanges": {
-      "d1Bp": null,
-      "w1Bp": null
+      "d1Bp": 0.0,
+      "w1Bp": 2.0,
+      "change20dBp": -6.0
     },
     "real": {
       "value": 2.87,
@@ -78,6 +79,7 @@
       "walcl": 6758063.0,
       "tga": 872525.0,
       "rrpBillions": 1.415,
+      "change1wPct": 1.18,
       "change4wPct": 1.31,
       "change13wPct": 2.34,
       "units": "WALCL and WDTGAL millions, RRPONTSYD billions, net in millions"
@@ -399,7 +401,7 @@
         "label": "SOX > 10211 and SMH > 477",
         "legs": [
           {
-            "symbol": "^SOX",
+            "symbol": "SOX",
             "last": 9825.07,
             "level": 10211,
             "met": false,

@@ -1563,6 +1563,7 @@ function renderMorning(data) {
     line.append(el("span", "lbl", `Would change it: ${read.change || read.text || "n/a"}`));
     if (key === "tudor") line.append(el("span", "lbl", `Above a rising 200D: ${(read.aboveRising200 && read.aboveRising200.length) ? read.aboveRising200.join(", ") : "none"}`));
     if (read.note) line.append(el("span", "lbl", read.note));
+    if (read.upgradePending) line.append(el("span", "tag", read.pendingText || "upgrade pending, needs one more close"));
     if (read.borderline) line.append(el("span", "tag", "BORDERLINE"));
     line.title = JSON.stringify(read);
     comm.append(line);

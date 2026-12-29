@@ -25,7 +25,9 @@ const SECTOR_COLOR = {
   XLC: "#a5b4fc",
 };
 
-let tab = "main";
+let tab = "morning";
+let morningData = null;
+let morningState = "idle";
 let marketsData = null;
 let flowsData = null;
 let flowsState = "idle";
@@ -34,7 +36,7 @@ const BOOKS = {
   ncld: { file: "data/ncld.json", title: "NCLD · ROUNDHILL NEOCLOUD", data: null, state: "idle" },
   soxx: { file: "data/soxx.json", title: "SOXX · ISHARES SEMICONDUCTOR", data: null, state: "idle" },
 };
-const VIEW_TABS = ["main", "dram", "ncld", "soxx", "flows"];
+const VIEW_TABS = ["morning", "main", "dram", "ncld", "soxx", "flows"];
 let flowHorizon = "cum3m";
 let netWindow = "w1";
 const SVGNS = "http://www.w3.org/2000/svg";
@@ -151,9 +153,9 @@ function addItem(line, label, lastText, move, tag) {
 }
 
 function tabFromHash() {
-  const name = (location.hash || "#main").replace("#", "");
-  if (name === "dram" || name === "ncld" || name === "soxx" || name === "flows") return name;
-  return "main";
+  const name = (location.hash || "#morning").replace("#", "");
+  if (name === "main" || name === "dram" || name === "ncld" || name === "soxx" || name === "flows") return name;
+  return "morning";
 }
 
 function renderHeader(data) {
@@ -166,6 +168,7 @@ function renderHeader(data) {
   asof.append(el("div", "sub", `US CASH CLOSE · UPDATED ${fmtStamp(data.generatedAt)}`));
   header.append(brand, asof);
   const titles = {
+    morning: "MARKETS · MORNING",
     main: "MARKETS",
     dram: "MARKETS · DRAM",
     ncld: "MARKETS · NCLD",
@@ -410,6 +413,7 @@ function showTab(name) {
     renderStrip(marketsData);
     renderGrid(marketsData);
   }
+  if (name === "morning") loadMorning();
   if (BOOKS[name]) loadBook(name);
   if (name === "flows") loadFlows();
   if (marketsData) renderHeader(marketsData);
@@ -1312,6 +1316,203 @@ async function loadMarkets() {
       document.getElementById("top").replaceChildren(el("h1", "brand", "MARKETS"));
     }
     if (tab === "main") renderStatus(`NO SNAPSHOT · ${err.message}`);
+  }
+}
+
+function na(value) {
+  return value == null || Number.isNaN(value) ? "n/a" : value;
+}
+
+function voteClass(vote) {
+  if (vote === 1) return "up";
+  if (vote === -1) return "down";
+  if (vote === 0) return "neut";
+  return "flat";
+}
+
+function morningTable(headers, rows) {
+  const table = document.createElement("table");
+  const head = document.createElement("thead");
+  const hr = document.createElement("tr");
+  for (const label of headers) hr.append(el("th", null, label));
+  head.append(hr);
+  const body = document.createElement("tbody");
+  for (const cells of rows) {
+    const tr = document.createElement("tr");
+    for (const cell of cells) tr.append(cell);
+    body.append(tr);
+  }
+  table.append(head, body);
+  const scroller = el("div", "scroller");
+  scroller.append(table);
+  return scroller;
+}
+
+function td(text, className) {
+  return el("td", className || null, text);
+}
+
+function px(value, digits) {
+  if (value == null || Number.isNaN(value)) return "n/a";
+  return Number(value).toFixed(digits == null ? 2 : digits);
+}
+
+function signed(value, suffix) {
+  if (value == null || Number.isNaN(value)) return "n/a";
+  const sign = value > 0 ? "+" : "";
+  return `${sign}${value}${suffix}`;
+}
+
+function renderMorning(data) {
+  const host = document.getElementById("view-morning");
+  host.replaceChildren();
+  const meta = el("div", "morning-meta", `US CLOSE ${fmtDate(data.session)} · GENERATED ${data.generatedAtSydney || "n/a"}`);
+  host.append(meta);
+
+  const regime = data.regime || {};
+  const banner = el("section", "panel");
+  const title = el("h2", null, "REGIME");
+  const lean = regime.lean || "NO READ";
+  const mark = el("span", `regime ${regime.colour === "green" ? "up" : regime.colour === "red" ? "down" : regime.colour === "amber" ? "neut" : "flat"}`, lean);
+  mark.title = "Banner colour is the Druckenmiller framework lean.";
+  title.append(mark);
+  banner.append(title);
+  const fed = regime.fed || {};
+  const regimeLines = [];
+  const fedText = fed.cut == null
+    ? "n/a"
+    : `cut ${fed.cut}% · hold ${fed.hold}% · hike ${fed.hike}% · meeting ${fed.meeting ? fmtDate(fed.meeting) : "n/a"}`;
+  regimeLines.push(["Fed odds", fedText, fed.asOf, regime.votes && regime.votes.policy, true]);
+  const voteRows = [
+    ["2y", regime.twoYear, regime.votes && regime.votes.policy, true, "%"],
+    ["10y", regime.tenYear, null, false, "%"],
+    ["2s10s", regime.spreadBp == null ? null : { value: regime.spreadBp, asOf: regime.tenYear && regime.tenYear.asOf }, null, false, " bp"],
+    ["10y real", regime.real, regime.votes && regime.votes.real, true, "%"],
+    ["Dollar", regime.dollar, regime.votes && regime.votes.dollar, true, ""],
+    ["Net liquidity", regime.liquidity, regime.votes && regime.votes.liquidity, true, ""],
+    ["HY spread", regime.hy, regime.votes && regime.votes.credit, true, "%"],
+    ["NDX > 200D", regime.breadthPct == null ? null : { value: regime.breadthPct, asOf: data.trend && data.trend.breadth && data.trend.breadth.asOf }, regime.votes && regime.votes.breadth, true, "%"],
+  ];
+  for (const [label, point, vote, coloured, suffix] of voteRows) {
+    let value = "n/a";
+    let asOf = point && point.asOf;
+    if (label === "Net liquidity" && point && point.millions != null) {
+      value = `${(point.millions / 1000).toFixed(0)}bn · 4w ${point.change4wPct == null ? "n/a" : signed(point.change4wPct, "%")}`;
+    } else if (point && point.value != null) {
+      value = `${label === "2s10s" ? point.value : px(point.value, label === "Dollar" ? 2 : 2)}${suffix}`;
+    }
+    regimeLines.push([label, value, asOf, vote, coloured]);
+  }
+  for (const [label, value, asOf, vote, coloured] of regimeLines) {
+    const line = el("div", "committee-line");
+    line.append(el("span", "sym", label));
+    const cell = el("span", coloured ? voteClass(vote) : null, value);
+    if (coloured) cell.title = `Vote ${vote == null ? "n/a" : vote}. Banner colour is the Druckenmiller framework lean.`;
+    if (label === "Fed odds") cell.title = fed.label || "Our estimate from fed funds futures, not CME FedWatch";
+    line.append(cell);
+    line.append(el("span", "lbl", asOf ? fmtDate(asOf) : "n/a"));
+    banner.append(line);
+  }
+  const note = el("div", "morning-note", fed.label || "Our estimate from fed funds futures, not CME FedWatch");
+  banner.append(note);
+  host.append(banner);
+
+  const trend = el("section", "panel");
+  trend.append(el("h2", null, "TREND"));
+  const trendRows = [];
+  for (const row of (data.trend && data.trend.rows) || []) {
+    const vs50 = row.kind === "yield" ? signed(row.vs50bp, " bp") : signed(row.vs50pct, "%");
+    const vs200 = row.kind === "yield" ? signed(row.vs200bp, " bp") : signed(row.vs200pct, "%");
+    const slope = row.rising200 == null ? "n/a" : row.rising200 ? "rising" : "falling";
+    const name = td(row.name, "name");
+    trendRows.push([
+      name,
+      td(px(row.last, row.kind === "yield" ? 2 : 2)),
+      td(row.asOf ? fmtDate(row.asOf) : "n/a"),
+      td(vs50),
+      td(vs200),
+      td(slope),
+    ]);
+  }
+  trend.append(morningTable(["NAME", "LAST", "DATE", "VS 50D", "VS 200D", "200D SLOPE"], trendRows));
+  const breadth = (data.trend && data.trend.breadth) || {};
+  const breadthLine = el("div", "morning-note", breadth.pct == null
+    ? "Nasdaq-100 above 200D: n/a"
+    : `Nasdaq-100 above 200D: ${breadth.above}/${breadth.eligible} · ${breadth.pct}% · short ${breadth.short || 0} · list ${breadth.asOf || "n/a"}`);
+  breadthLine.title = `Slope is today's average minus its value ${data.slopeSessions || 20} trading days ago.`;
+  trend.append(breadthLine);
+  host.append(trend);
+
+  const book = data.book || {};
+  const bookPanel = el("section", "panel");
+  bookPanel.append(el("h2", null, "BOOK"));
+  const bookRows = [];
+  for (const row of book.holdings || []) {
+    const state = td(row.state || "n/a", row.state === "BREACHED" ? "down" : row.state === "CLOSE" ? "neut" : null);
+    bookRows.push([
+      td(row.ticker, "name"),
+      td(row.weight == null ? "n/a" : `${row.weight}%`),
+      td(px(row.last, 2)),
+      td(row.asOf ? fmtDate(row.asOf) : "n/a"),
+      td(px(row.exit, 2)),
+      td(signed(row.distancePct, "%")),
+      state,
+    ]);
+  }
+  bookPanel.append(morningTable(["TICKER", "WGT", "LAST", "DATE", "EXIT", "DIST", "STATE"], bookRows));
+  for (const trigger of book.triggers || []) {
+    const line = el("div", "morning-note", `${trigger.label} · ${trigger.met == null ? "n/a" : trigger.met ? "MET" : "NOT MET"}`);
+    bookPanel.append(line);
+  }
+  bookPanel.append(el("div", "morning-note", book.note || "Exits and triggers are prompts to review, not orders."));
+  host.append(bookPanel);
+
+  const committee = data.committee || {};
+  const comm = el("section", "panel");
+  comm.append(el("h2", null, "COMMITTEE READ"));
+  comm.append(el("div", "morning-note", committee.label || ""));
+  for (const [key, label] of [["druckenmiller", "Druckenmiller framework"], ["tudor", "Tudor Jones framework"], ["ackman", "Ackman framework"]]) {
+    const read = committee[key] || {};
+    const line = el("div", "committee-line");
+    line.append(el("span", "sym", label));
+    const leanMark = el("span", voteClass(read.lean === "BULLISH" ? 1 : read.lean === "DEFENSIVE" ? -1 : read.lean === "NEUTRAL" ? 0 : null), read.lean || "NO READ");
+    line.append(leanMark);
+    line.append(el("span", "lbl", read.text || read.change || ""));
+    if (read.change && read.text) line.append(el("span", "lbl", read.change));
+    if (read.note) line.append(el("span", "lbl", read.note));
+    if (read.borderline) line.append(el("span", "tag", "BORDERLINE"));
+    line.title = JSON.stringify(read);
+    comm.append(line);
+  }
+  const split = committee.disagreement || {};
+  comm.append(el("div", "morning-note", split.text || "n/a"));
+  host.append(comm);
+
+  const changed = el("section", "panel");
+  changed.append(el("h2", null, "WHAT CHANGED"));
+  for (const item of (data.changes && data.changes.items) || ["n/a"]) {
+    changed.append(el("div", "morning-note", item));
+  }
+  host.append(changed);
+}
+
+async function loadMorning() {
+  if (morningState === "loading") return;
+  if (morningState === "ready" && morningData) {
+    renderMorning(morningData);
+    return;
+  }
+  morningState = "loading";
+  renderStatus("LOADING", document.getElementById("view-morning"));
+  try {
+    const res = await fetch("data/morning.json", { cache: "no-store" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    morningData = await res.json();
+    morningState = "ready";
+    if (tab === "morning") renderMorning(morningData);
+  } catch (err) {
+    morningState = "error";
+    if (tab === "morning") renderStatus(`NO MORNING · ${err.message}`, document.getElementById("view-morning"));
   }
 }
 

@@ -1,0 +1,486 @@
+{
+  "session": "2026-12-28",
+  "generatedAt": "2026-12-29T01:55:23Z",
+  "generatedAtSydney": "2026-12-29 12:55 AEDT",
+  "slopeSessions": 20,
+  "regime": {
+    "colour": "amber",
+    "lean": "NEUTRAL",
+    "fed": {
+      "meeting": "2027-01-27",
+      "method": "next-month",
+      "preRate": 4.0675,
+      "postRate": 4.345,
+      "cut": 0.0,
+      "hold": 0.0,
+      "hike": 100.0,
+      "moveBp": 27.75,
+      "contracts": {
+        "ZQZ26.CBT": 95.9325,
+        "ZQF27.CBT": 95.835,
+        "ZQG27.CBT": 95.655
+      },
+      "asOf": "2026-12-28",
+      "label": "Our estimate from fed funds futures, not CME FedWatch",
+      "source": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
+    },
+    "twoYear": {
+      "value": 4.85,
+      "asOf": "2026-12-28",
+      "change20dBp": 16.0,
+      "vote": -1
+    },
+    "tenYear": {
+      "value": 5.04,
+      "asOf": "2026-12-28"
+    },
+    "spreadBp": 19.0,
+    "real": {
+      "value": 2.87,
+      "asOf": "2026-12-24",
+      "change20dBp": 14.0,
+      "vote": 0
+    },
+    "dollar": {
+      "value": 106.06,
+      "asOf": "2026-12-24",
+      "change20dPct": 2.31,
+      "vote": -1
+    },
+    "liquidity": {
+      "asOf": "2026-12-23",
+      "millions": 5884123.0,
+      "walcl": 6758063.0,
+      "tga": 872525.0,
+      "rrpBillions": 1.415,
+      "change4wPct": 1.31,
+      "change13wPct": 2.34,
+      "units": "WALCL and WDTGAL millions, RRPONTSYD billions, net in millions"
+    },
+    "hy": {
+      "value": 3.53,
+      "asOf": "2026-12-24",
+      "change20dBp": -24.0,
+      "vote": 0
+    },
+    "breadthPct": 59.18,
+    "votes": {
+      "policy": -1,
+      "liquidity": 1,
+      "credit": 0,
+      "real": 0,
+      "dollar": -1,
+      "breadth": 0
+    }
+  },
+  "trend": {
+    "rows": [
+      {
+        "last": 7418.9702,
+        "asOf": "2026-12-28",
+        "sma50": 7399.1894,
+        "sma200": 7395.0628,
+        "slope50": -196.532,
+        "slope200": 40.7919,
+        "rising200": true,
+        "rising50": false,
+        "vs50pct": 0.27,
+        "vs200pct": 0.32,
+        "id": "SPX",
+        "name": "S&P 500",
+        "kind": "price"
+      },
+      {
+        "last": 27924.6348,
+        "asOf": "2026-12-28",
+        "sma50": 27613.7604,
+        "sma200": 28315.6393,
+        "slope50": -1396.0314,
+        "slope200": 217.0351,
+        "rising200": true,
+        "rising50": false,
+        "vs50pct": 1.13,
+        "vs200pct": -1.38,
+        "id": "NDX",
+        "name": "Nasdaq-100",
+        "kind": "price"
+      },
+      {
+        "last": 9825.0742,
+        "asOf": "2026-12-28",
+        "sma50": 9945.2973,
+        "sma200": 11087.0106,
+        "slope50": -1214.0913,
+        "slope200": 146.9327,
+        "rising200": true,
+        "rising50": false,
+        "vs50pct": -1.21,
+        "vs200pct": -11.38,
+        "id": "SOX",
+        "name": "SOX",
+        "kind": "price"
+      },
+      {
+        "last": 48956.4297,
+        "asOf": "2026-12-29",
+        "sma50": 55032.8598,
+        "sma200": 68249.5946,
+        "slope50": -12711.4838,
+        "slope200": -2160.9885,
+        "rising200": false,
+        "rising50": false,
+        "vs50pct": -11.04,
+        "vs200pct": -28.27,
+        "id": "BTC",
+        "name": "Bitcoin",
+        "kind": "price"
+      },
+      {
+        "last": 1572.41,
+        "asOf": "2026-12-29",
+        "sma50": 1625.42,
+        "sma200": 2034.2248,
+        "slope50": -324.8754,
+        "slope200": -37.1033,
+        "rising200": false,
+        "rising50": false,
+        "vs50pct": -3.26,
+        "vs200pct": -22.7,
+        "id": "ETH",
+        "name": "Ether",
+        "kind": "price"
+      },
+      {
+        "last": 3620.8999,
+        "asOf": "2026-12-29",
+        "sma50": 3838.854,
+        "sma200": 4273.141,
+        "slope50": -210.344,
+        "slope200": -142.5395,
+        "rising200": false,
+        "rising50": false,
+        "vs50pct": -5.68,
+        "vs200pct": -15.26,
+        "id": "GOLD",
+        "name": "Gold",
+        "kind": "price"
+      },
+      {
+        "last": 80.53,
+        "asOf": "2026-12-29",
+        "sma50": 87.985,
+        "sma200": 89.4698,
+        "slope50": -4.5124,
+        "slope200": 0.8141,
+        "rising200": true,
+        "rising50": false,
+        "vs50pct": -8.47,
+        "vs200pct": -9.99,
+        "id": "WTI",
+        "name": "WTI",
+        "kind": "price"
+      },
+      {
+        "last": 5.04,
+        "asOf": "2026-12-28",
+        "sma50": 4.9914,
+        "sma200": 4.7008,
+        "slope50": -0.075,
+        "slope200": 0.0897,
+        "rising200": true,
+        "rising50": false,
+        "vs50bp": 4.9,
+        "vs200bp": 33.9,
+        "id": "US10Y",
+        "name": "US 10Y",
+        "kind": "yield"
+      },
+      {
+        "last": 106.365,
+        "asOf": "2026-12-29",
+        "sma50": 103.7735,
+        "sma200": 100.8782,
+        "slope50": 1.5641,
+        "slope200": 0.731,
+        "rising200": true,
+        "rising50": true,
+        "vs50pct": 2.5,
+        "vs200pct": 5.44,
+        "id": "DXY",
+        "name": "Dollar index",
+        "kind": "price"
+      }
+    ],
+    "breadth": {
+      "above": 58,
+      "eligible": 98,
+      "short": 3,
+      "failed": 0,
+      "pct": 59.18,
+      "asOf": "2026-12-29",
+      "source": "https://en.wikipedia.org/wiki/List_of_NASDAQ-100_companies",
+      "fallback": false
+    }
+  },
+  "book": {
+    "note": "Exits and triggers are prompts to review, not orders.",
+    "amberPct": 3,
+    "holdings": [
+      {
+        "ticker": "REGN",
+        "weight": 8,
+        "exit": 1010.46,
+        "last": 1040.0,
+        "asOf": "2026-12-28",
+        "distancePct": 2.92,
+        "state": "CLOSE"
+      },
+      {
+        "ticker": "AMGN",
+        "weight": 6,
+        "exit": 460.91,
+        "last": 474.83,
+        "asOf": "2026-12-28",
+        "distancePct": 3.02,
+        "state": "OK"
+      },
+      {
+        "ticker": "SHOP",
+        "weight": 4,
+        "exit": 169.52,
+        "last": 175.07,
+        "asOf": "2026-12-28",
+        "distancePct": 3.27,
+        "state": "OK"
+      },
+      {
+        "ticker": "AAPL",
+        "weight": 6,
+        "exit": 331.9,
+        "last": 343.76,
+        "asOf": "2026-12-28",
+        "distancePct": 3.57,
+        "state": "OK"
+      },
+      {
+        "ticker": "ADP",
+        "weight": 6,
+        "exit": 305.13,
+        "last": 319.25,
+        "asOf": "2026-12-28",
+        "distancePct": 4.63,
+        "state": "OK"
+      },
+      {
+        "ticker": "AMZN",
+        "weight": 8,
+        "exit": 259.3,
+        "last": 274.04,
+        "asOf": "2026-12-28",
+        "distancePct": 5.68,
+        "state": "OK"
+      },
+      {
+        "ticker": "ABNB",
+        "weight": 7,
+        "exit": 172.15,
+        "last": 182.44,
+        "asOf": "2026-12-28",
+        "distancePct": 5.98,
+        "state": "OK"
+      },
+      {
+        "ticker": "TXN",
+        "weight": 7,
+        "exit": 277.36,
+        "last": 295.19,
+        "asOf": "2026-12-28",
+        "distancePct": 6.43,
+        "state": "OK"
+      },
+      {
+        "ticker": "GILD",
+        "weight": 5,
+        "exit": 154.43,
+        "last": 165.6,
+        "asOf": "2026-12-28",
+        "distancePct": 7.23,
+        "state": "OK"
+      },
+      {
+        "ticker": "AVGO",
+        "weight": 10,
+        "exit": 369.09,
+        "last": 404.12,
+        "asOf": "2026-12-28",
+        "distancePct": 9.49,
+        "state": "OK"
+      },
+      {
+        "ticker": "META",
+        "weight": 8,
+        "exit": 665.75,
+        "last": 729.11,
+        "asOf": "2026-12-28",
+        "distancePct": 9.52,
+        "state": "OK"
+      },
+      {
+        "ticker": "MSFT",
+        "weight": 9,
+        "exit": 422.28,
+        "last": 463.73,
+        "asOf": "2026-12-28",
+        "distancePct": 9.82,
+        "state": "OK"
+      },
+      {
+        "ticker": "PANW",
+        "weight": 4,
+        "exit": 455.14,
+        "last": 500.11,
+        "asOf": "2026-12-28",
+        "distancePct": 9.88,
+        "state": "OK"
+      },
+      {
+        "ticker": "PLTR",
+        "weight": 4,
+        "exit": 186.97,
+        "last": 206.82,
+        "asOf": "2026-12-28",
+        "distancePct": 10.62,
+        "state": "OK"
+      },
+      {
+        "ticker": "CSCO",
+        "weight": 8,
+        "exit": 116.08,
+        "last": 132.2,
+        "asOf": "2026-12-28",
+        "distancePct": 13.89,
+        "state": "OK"
+      }
+    ],
+    "triggers": [
+      {
+        "id": "sox-smh",
+        "label": "SOX > 10211 and SMH > 477",
+        "legs": [
+          {
+            "symbol": "^SOX",
+            "last": 9825.07,
+            "level": 10211,
+            "met": false,
+            "distancePct": -3.78
+          },
+          {
+            "symbol": "SMH",
+            "last": 451.88,
+            "level": 477,
+            "met": false,
+            "distancePct": -5.27
+          }
+        ],
+        "met": false
+      },
+      {
+        "id": "nvda",
+        "label": "NVDA > 151",
+        "legs": [
+          {
+            "symbol": "NVDA",
+            "last": 141.85,
+            "level": 151,
+            "met": false,
+            "distancePct": -6.06
+          }
+        ],
+        "met": false
+      },
+      {
+        "id": "nbis",
+        "label": "NBIS > 116.93",
+        "legs": [
+          {
+            "symbol": "NBIS",
+            "last": 93.86,
+            "level": 116.93,
+            "met": false,
+            "distancePct": -19.73
+          }
+        ],
+        "met": false
+      },
+      {
+        "id": "nvda-amd",
+        "label": "NVDA/AMD > 0.310",
+        "value": 0.293,
+        "level": 0.31,
+        "distancePct": -5.48,
+        "met": false,
+        "stop": 0.265,
+        "stopHit": false
+      }
+    ]
+  },
+  "committee": {
+    "label": "Rules we wrote, based on each investor's published approach. These are not their views, and they are not involved.",
+    "druckenmiller": {
+      "lean": "NEUTRAL",
+      "missing": null,
+      "text": "credit crossing its threshold: high-yield spread crossing -25bp or +50bp over 20 days.",
+      "total": -1,
+      "votes": {
+        "policy": -1,
+        "liquidity": 1,
+        "credit": 0,
+        "real": 0,
+        "dollar": -1,
+        "breadth": 0
+      }
+    },
+    "tudor": {
+      "lean": "NEUTRAL",
+      "text": "Both indices above rising 200-days, or both below.",
+      "borderline": true,
+      "missing": null,
+      "aboveRising200": []
+    },
+    "ackman": {
+      "lean": "NEUTRAL",
+      "text": "Hold.",
+      "change": "Spreads below 3% with two stress signals, or above 5%.",
+      "note": "Limited read: no valuation data yet",
+      "below": [],
+      "stress": [
+        "hike"
+      ]
+    },
+    "disagreement": {
+      "text": "0 bullish, 3 neutral, 0 defensive",
+      "split": false,
+      "counts": {
+        "BULLISH": 0,
+        "NEUTRAL": 3,
+        "DEFENSIVE": 0
+      }
+    }
+  },
+  "errors": {},
+  "reserved": [
+    "section3",
+    "section4",
+    "section5",
+    "section6",
+    "section8"
+  ],
+  "changes": {
+    "session": "2026-12-28",
+    "prior": null,
+    "items": [
+      "No prior session snapshot."
+    ]
+  },
+  "priorSnapshot": null
+}

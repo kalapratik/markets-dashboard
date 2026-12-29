@@ -19,6 +19,7 @@ STEPS = (
     ("ncld", ("fetch_dram.py", "--fund", "ncld")),
     ("soxx", ("fetch_soxx.py",)),
     ("flows", ("fetch_flows.py",)),
+    ("morning", ("fetch_morning.py",)),
 )
 
 

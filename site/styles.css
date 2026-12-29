@@ -351,6 +351,7 @@ td.smas { text-align: right; }
   border-bottom-color: var(--amber);
 }
 
+#view-morning,
 #view-dram,
 #view-ncld,
 #view-soxx,
@@ -576,6 +577,18 @@ footer .miss {
   .asof { text-align: left; }
   #grid { grid-template-columns: 1fr; }
 }
+
+.morning-meta, .morning-note, .committee-line {
+  padding: 4px 8px;
+  color: var(--muted);
+}
+
+.committee-line { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: baseline; }
+
+#view-morning table { min-width: 520px; }
+#view-morning td.name, #view-morning th:first-child { text-align: left; }
+
+#view-morning h2 .regime { margin-left: 10px; }
 
 @media (max-width: 640px) {
   #tabs a {

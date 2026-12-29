@@ -2,7 +2,7 @@
 
 EOD desk for US equities, sectors, global indices, rates, FX, commodities, and crypto, plus DRAM, NCLD, and SOXX holdings and US sector ETF creations. Prior-session closes, not a live feed. Static site on GitHub Pages. No API keys, no server, no paid data.
 
-Tabs are hash links: Main (`#main`), DRAM (`#dram`), NCLD (`#ncld`), SOXX (`#soxx`), ETF Flows (`#flows`). The page reads `site/data/markets.json` on load. Holdings and flows load the first time that tab opens. A scheduled workflow rewrites the data files after the US cash close and commits them. The ticker list lives in [`universe.json`](universe.json). The sector flow basket lives in [`flows_basket.json`](flows_basket.json).
+Tabs are hash links: Morning (`#morning`, the default), Main (`#main`), DRAM (`#dram`), NCLD (`#ncld`), SOXX (`#soxx`), ETF Flows (`#flows`). The page reads `site/data/markets.json` on load. Holdings and flows load the first time that tab opens. A scheduled workflow rewrites the data files after the US cash close and commits them. The ticker list lives in [`universe.json`](universe.json). The sector flow basket lives in [`flows_basket.json`](flows_basket.json).
 
 Published site: <https://kalapratik.github.io/markets-dashboard/>
 
@@ -12,7 +12,7 @@ Do these two clicks or the workflows cannot publish or commit.
 
 1. **Pages.** Repo **Settings → Pages → Build and deployment → Source: GitHub Actions**. Save. The deploy workflow publishes the `site/` directory. After the first successful run the site is at <https://kalapratik.github.io/markets-dashboard/>. If the first run fails because Pages was still off, use **Actions → Deploy GitHub Pages → Run workflow** once the source is set.
 
-2. **Actions write.** Repo **Settings → Actions → General → Workflow permissions → Read and write permissions**. Save. The refresh job commits `site/data/markets.json`, `site/data/dram.json`, `site/data/ncld.json`, `site/data/soxx.json`, and `site/data/flows.json` as `github-actions[bot]`. The workflow file already requests `contents: write`; this setting is what lets that request through. Leave the default branch unprotected, or allow that bot to push to `main`. A protected `main` with no bypass will reject the data commit.
+2. **Actions write.** Repo **Settings → Actions → General → Workflow permissions → Read and write permissions**. Save. The refresh job commits `site/data/markets.json`, `site/data/dram.json`, `site/data/ncld.json`, `site/data/soxx.json`, `site/data/flows.json`, and `site/data/morning.json` as `github-actions[bot]`. The workflow file already requests `contents: write`; this setting is what lets that request through. Leave the default branch unprotected, or allow that bot to push to `main`. A protected `main` with no bypass will reject the data commit.
 
 Actions themselves are on by default. The snapshot already in the repo is enough for the first deploy. You do not have to wait for the cron.
 
@@ -56,6 +56,10 @@ python3 -m http.server -d site 8000
 ```
 
 `refresh.py` runs the fetchers. One of them can be run alone: `scripts/fetch_markets.py`, `scripts/fetch_dram.py`, `scripts/fetch_dram.py --fund ncld`, `scripts/fetch_soxx.py`, `scripts/fetch_flows.py`. Open `http://127.0.0.1:8000`. The fetch scripts are stdlib only. ETF flow responses cache for 18 hours under `scripts/.cache/etfiq` (gitignored). `fetch_flows.py --no-cache` ignores that cache.
+
+## Morning
+
+The Morning tab is the default view. It reads `site/data/morning.json`, written by `scripts/fetch_morning.py`. The banner colour is the Druckenmiller framework lean. Fed odds are our estimate from fed funds futures, not CME FedWatch. FOMC dates come from the Federal Reserve calendar named in [`morning_config.json`](morning_config.json). Net liquidity is WALCL minus WDTGAL minus RRPONTSYD, using the Wednesday observation. WALCL and WDTGAL are millions; RRP is billions. Nasdaq-100 breadth uses the Wikipedia constituent table, with the dated fallback in [`ndx100.json`](ndx100.json). A failed source keeps its last good block and date. Committee lines are rules we wrote, not the investors' views. The book levels live in `morning_config.json`.
 
 ## DRAM
 

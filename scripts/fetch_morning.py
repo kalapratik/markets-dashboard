@@ -1,0 +1,1196 @@
+#!/usr/bin/env python3
+"""Morning snapshot: regime, trend, book, and rules-based committee reads.
+
+Writes site/data/morning.json. A failed source keeps its last good block and
+its own date. Nothing is invented: a missing input is stored as null.
+
+Fed-funds odds are our estimate from 30-day fed funds futures, not CME FedWatch.
+Committee leans use the rules in morning_config.json.
+"""
+
+from __future__ import annotations
+
+import calendar
+import json
+import re
+import sys
+import time
+import urllib.request
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from fetch_markets import (  # noqa: E402
+    NY,
+    clean,
+    fetch_fred,
+    fetch_treasury,
+    fetch_yahoo,
+    make_opener,
+    ny_session_closed,
+    sma_flag,
+    trim_partial_cash,
+)
+
+CONFIG = ROOT / "morning_config.json"
+OUTPUT = ROOT / "site" / "data" / "morning.json"
+SYDNEY = ZoneInfo("Australia/Sydney")
+MONTH_CODE = "FGHJKMNQUVXZ"
+UA = "Mozilla/5.0 (compatible; markets-dashboard/1.0; +https://github.com/kalapratik/markets-dashboard)"
+
+
+def load_config() -> dict:
+    return json.loads(CONFIG.read_text())
+
+
+def parse_day(value: str) -> date:
+    return datetime.strptime(value, "%Y-%m-%d").date()
+
+
+def stale(as_of: date | None, session: date, limit: int) -> bool:
+    if as_of is None:
+        return True
+    return (session - as_of).days > limit
+
+
+def last_on_or_before(bars: list, session: date):
+    chosen = None
+    for day, value in bars:
+        if day <= session:
+            chosen = (day, value)
+        else:
+            break
+    return chosen
+
+
+def change_over(bars: list, session: date, sessions: int):
+    usable = [(day, value) for day, value in bars if day <= session]
+    if len(usable) <= sessions:
+        return None
+    return usable[-1][1] - usable[-1 - sessions][1]
+
+
+def pct_change(bars: list, session: date, sessions: int):
+    usable = [(day, value) for day, value in bars if day <= session]
+    if len(usable) <= sessions or not usable[-1 - sessions][1]:
+        return None
+    return (usable[-1][1] / usable[-1 - sessions][1] - 1.0) * 100.0
+
+
+def sma_at(bars: list, session: date, window: int):
+    closes = [value for day, value in bars if day <= session and value]
+    if len(closes) < window:
+        return None
+    return sum(closes[-window:]) / window
+
+
+def slope(bars: list, session: date, window: int, lookback: int):
+    usable = [(day, value) for day, value in bars if day <= session]
+    if len(usable) < window + lookback:
+        return None
+    now = sma_at(usable, usable[-1][0], window)
+    then = sma_at(usable[:-lookback], usable[-1 - lookback][0], window)
+    if now is None or then is None:
+        return None
+    return now - then
+
+
+def futures_symbol(year: int, month: int) -> str:
+    return f"ZQ{MONTH_CODE[month - 1]}{year % 100:02d}.CBT"
+
+
+def implied_rate(price: float) -> float:
+    return 100.0 - price
+
+
+def meeting_odds(pre_rate: float, post_rate: float, step_bp: float) -> dict:
+    move_bp = (post_rate - pre_rate) * 100.0
+    if move_bp >= 0:
+        hike = min(move_bp / step_bp, 1.0)
+        cut = 0.0
+    else:
+        cut = min(-move_bp / step_bp, 1.0)
+        hike = 0.0
+    hold = 1.0 - hike - cut
+    return {
+        "moveBp": round(move_bp, 2),
+        "cut": round(cut * 100.0, 2),
+        "hold": round(hold * 100.0, 2),
+        "hike": round(hike * 100.0, 2),
+    }
+
+
+def post_meeting_rate(month_price: float, next_price: float | None, pre_rate: float, year: int, month: int, day: int, late_day: int):
+    """Implied rate after the meeting.
+
+    The meeting-month contract is the average funds rate. Days through the
+    announcement stay at the pre-meeting rate; later days earn the new rate.
+    A meeting on or after late_day leaves too few days, so the next month's
+    contract is used instead.
+    """
+    if day >= late_day:
+        if next_price is None:
+            return None, "next-month"
+        return implied_rate(next_price), "next-month"
+    days = calendar.monthrange(year, month)[1]
+    old_days = day
+    new_days = days - day
+    if new_days <= 0:
+        if next_price is None:
+            return None, "next-month"
+        return implied_rate(next_price), "next-month"
+    average = implied_rate(month_price)
+    post = (average * days - old_days * pre_rate) / new_days
+    return post, "day-weighted"
+
+
+def parse_fomc(html: str) -> list[dict]:
+    text = re.sub(r"<[^>]+>", " ", html)
+    text = re.sub(r"\s+", " ", text)
+    meetings = []
+    for year_match in re.finditer(r"(20\d\d) FOMC Meetings", text):
+        year = int(year_match.group(1))
+        start = year_match.end()
+        nxt = re.search(r"20\d\d FOMC Meetings", text[start:])
+        chunk = text[start:start + nxt.start()] if nxt else text[start:start + 2500]
+        for item in re.finditer(
+            r"(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2})-(\d{1,2})",
+            chunk,
+        ):
+            month = datetime.strptime(item.group(1), "%B").month
+            end_day = int(item.group(3))
+            meetings.append({"year": year, "month": month, "day": end_day, "date": date(year, month, end_day).isoformat()})
+    if len(meetings) < 4:
+        raise RuntimeError("FOMC calendar parse found too few meetings")
+    return meetings
+
+
+def next_meeting(meetings: list[dict], session: date) -> dict | None:
+    upcoming = [item for item in meetings if parse_day(item["date"]) >= session]
+    return upcoming[0] if upcoming else None
+
+
+def prior_contract_month(meeting: dict, meetings: list[dict]) -> tuple[int, int]:
+    year, month = meeting["year"], meeting["month"]
+    month -= 1
+    if month == 0:
+        month = 12
+        year -= 1
+    # A late meeting leaves the prior-month contract as a blend. Step back once more.
+    late = [item for item in meetings if item["year"] == year and item["month"] == month and item["day"] >= 20]
+    if late:
+        month -= 1
+        if month == 0:
+            month = 12
+            year -= 1
+    return year, month
+
+
+def vote_policy(cut, hike, two_year_bp, rules) -> int | None:
+    bull = False
+    bear = False
+    seen = False
+    if cut is not None or hike is not None:
+        seen = True
+        if cut is not None and cut >= rules["policyCutOdds"]:
+            bull = True
+        if hike is not None and hike >= rules["policyHikeOdds"]:
+            bear = True
+    if two_year_bp is not None:
+        seen = True
+        if two_year_bp <= -rules["twoYearBp"]:
+            bull = True
+        if two_year_bp >= rules["twoYearBp"]:
+            bear = True
+    if not seen:
+        return None
+    if bull and bear:
+        return 0
+    if bull:
+        return 1
+    if bear:
+        return -1
+    return 0
+
+
+def vote_liquidity(change_pct, rules):
+    if change_pct is None:
+        return None
+    if change_pct >= rules["liquidityPct"]:
+        return 1
+    if change_pct <= -rules["liquidityPct"]:
+        return -1
+    return 0
+
+
+def vote_hy(change_bp, rules):
+    if change_bp is None:
+        return None
+    if change_bp <= -rules["hyEaseBp"]:
+        return 1
+    if change_bp >= rules["hyWidenBp"]:
+        return -1
+    return 0
+
+
+def vote_real(change_bp, rules):
+    if change_bp is None:
+        return None
+    if change_bp <= -rules["realYieldBp"]:
+        return 1
+    if change_bp >= rules["realYieldBp"]:
+        return -1
+    return 0
+
+
+def vote_dollar(change_pct, rules):
+    if change_pct is None:
+        return None
+    if change_pct <= -rules["dollarPct"]:
+        return 1
+    if change_pct >= rules["dollarPct"]:
+        return -1
+    return 0
+
+
+def vote_breadth(pct, rules):
+    if pct is None:
+        return None
+    if pct >= rules["breadthHigh"]:
+        return 1
+    if pct <= rules["breadthLow"]:
+        return -1
+    return 0
+
+
+def druckenmiller(votes: dict, rules: dict) -> dict:
+    credit = votes.get("credit")
+    present = [value for value in votes.values() if value is not None]
+    if credit is None or len(present) < rules["druckenmillerMinVotes"]:
+        missing = "credit" if credit is None else "votes"
+        return {"lean": None, "missing": missing, "text": f"No read: {missing} missing", "total": None}
+    total = sum(present)
+    if total <= rules["druckenmillerBear"] or (credit == -1 and votes.get("breadth") == -1):
+        lean = "DEFENSIVE"
+        change = "Spreads narrowing and breadth back above 40%."
+    elif total >= rules["druckenmillerBull"] and credit != -1:
+        lean = "BULLISH"
+        change = "Credit spreads widening 50bp in a month, or breadth below 40%."
+    else:
+        lean = "NEUTRAL"
+        change = nearest_vote(votes)
+    return {"lean": lean, "missing": None, "text": change, "total": total, "votes": votes}
+
+
+def nearest_vote(votes: dict) -> str:
+    order = ["policy", "liquidity", "credit", "real", "dollar", "breadth"]
+    # Nearest vote to flipping: a zero vote is closest to a threshold.
+    zeros = [name for name in order if votes.get(name) == 0]
+    name = zeros[0] if zeros else next((item for item in order if votes.get(item) is not None), "policy")
+    labels = {
+        "policy": "policy vote crossing a cut, hike, or 25bp two-year threshold",
+        "liquidity": "net liquidity crossing +/-1% over 13 weeks",
+        "credit": "high-yield spread crossing -25bp or +50bp over 20 days",
+        "real": "10y real yield crossing +/-25bp over 20 days",
+        "dollar": "dollar index crossing +/-2% over 20 days",
+        "breadth": "Nasdaq-100 breadth crossing 60% or 40%",
+    }
+    return f"{name} crossing its threshold: {labels[name]}."
+
+
+def tudor(inputs: dict, rules: dict, book_breaches: int | None, use_book: bool) -> dict:
+    spx = inputs.get("spx")
+    ndx = inputs.get("ndx")
+    if not spx or not ndx or spx.get("last") is None or ndx.get("last") is None or spx.get("sma200") is None or ndx.get("sma200") is None:
+        return {"lean": None, "text": "No read: index price or 200D missing", "borderline": False, "above": []}
+    spx_below = spx["last"] < spx["sma200"]
+    ndx_below = ndx["last"] < ndx["sma200"]
+    ndx_slope = ndx.get("slope200")
+    spx_slope = spx.get("slope200")
+    defensive = (spx_below and ndx_below) or (ndx_below and ndx_slope is not None and ndx_slope < 0)
+    bullish = (
+        spx["last"] > spx["sma200"]
+        and ndx["last"] > ndx["sma200"]
+        and spx_slope is not None
+        and ndx_slope is not None
+        and spx_slope > 0
+        and ndx_slope > 0
+        and ndx.get("sma50") is not None
+        and ndx["last"] > ndx["sma50"]
+    )
+    if defensive:
+        lean = "DEFENSIVE"
+        change = f"The Nasdaq-100 closing back above {ndx['sma200']:.2f}."
+    elif bullish:
+        lean = "BULLISH"
+        change = f"A close below the 200-day at {ndx['sma200']:.2f}."
+    else:
+        lean = "NEUTRAL"
+        change = "Both indices above rising 200-days, or both below."
+    if use_book and book_breaches is not None and book_breaches >= rules["tudorBookBreaches"]:
+        lean = {"BULLISH": "NEUTRAL", "NEUTRAL": "DEFENSIVE", "DEFENSIVE": "DEFENSIVE"}[lean]
+    border = abs(spx["last"] / spx["sma200"] - 1) * 100 <= rules["tudorBorderPct"] or abs(ndx["last"] / ndx["sma200"] - 1) * 100 <= rules["tudorBorderPct"]
+    return {"lean": lean, "text": change, "borderline": border, "missing": None}
+
+
+def ackman(inputs: dict, rules: dict, use_book: bool) -> dict:
+    hy = inputs.get("hy")
+    prices = inputs.get("prices") or {}
+    exits = inputs.get("exits") or {}
+    names = inputs.get("names") or []
+    have = [name for name in names if prices.get(name) is not None]
+    if hy is None or len(have) < rules["ackmanMinPrices"]:
+        missing = "high-yield spread" if hy is None else "holding prices"
+        return {"lean": None, "text": f"No read: {missing} missing", "note": "Limited read: no valuation data yet"}
+    below = [name for name in names if prices.get(name) is not None and exits.get(name) is not None and prices[name] < exits[name]]
+    stress_flags = []
+    stress_known = 0
+    for key, flag in (
+        ("hike", inputs.get("hike")),
+        ("real", inputs.get("realUp")),
+        ("breadth", inputs.get("breadthLow")),
+        ("spx", inputs.get("spxBelow")),
+    ):
+        if flag is None:
+            continue
+        stress_known += 1
+        if flag:
+            stress_flags.append(key)
+    defensive_a = use_book and len(below) >= rules["ackmanExitCount"]
+    defensive_b = hy <= rules["ackmanCheapHy"] and stress_known >= rules["ackmanMinStressInputs"] and len(stress_flags) >= rules["ackmanStressCount"]
+    if defensive_a:
+        lean, text = "DEFENSIVE", "Recheck the thesis on " + ", ".join(below) + "."
+        change = "Holdings back above their exits."
+    elif defensive_b:
+        lean, text = "DEFENSIVE", "Hold the businesses and price some protection."
+        change = "Stress signals dropping below two."
+    elif hy >= rules["ackmanWideHy"] and (not use_book or len(below) <= rules["ackmanBullMaxExits"]):
+        lean, text = "BULLISH", "Dislocation: look to add quality at lower prices."
+        change = "Spreads back below 5%, or a second holding below its exit."
+    else:
+        lean, text = "NEUTRAL", "Hold."
+        change = "Spreads below 3% with two stress signals, or above 5%."
+    return {"lean": lean, "text": text, "change": change, "note": "Limited read: no valuation data yet", "below": below, "stress": stress_flags}
+
+
+def disagreement(leans: list) -> dict:
+    known = [lean for lean in leans if lean]
+    counts = {name: known.count(name) for name in ("BULLISH", "NEUTRAL", "DEFENSIVE")}
+    text = f"{counts['BULLISH']} bullish, {counts['NEUTRAL']} neutral, {counts['DEFENSIVE']} defensive"
+    split = "BULLISH" in known and "DEFENSIVE" in known
+    if split:
+        text += ". Split: no change to risk on this read alone."
+    return {"text": text, "split": split, "counts": counts}
+
+
+def colour_for_vote(vote):
+    if vote == 1:
+        return "green"
+    if vote == -1:
+        return "red"
+    if vote == 0:
+        return "amber"
+    return None
+
+
+def banner_colour(lean):
+    return {"BULLISH": "green", "NEUTRAL": "amber", "DEFENSIVE": "red"}.get(lean, "grey")
+
+
+def http_text(url: str) -> str:
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "text/html,application/json"})
+    with urllib.request.urlopen(req, timeout=40) as resp:
+        return resp.read().decode("utf-8", "replace")
+
+
+def yahoo_bars(opener, crumb, symbol, session_hint: date | None = None):
+    bars = fetch_yahoo(opener, symbol, crumb)
+    today = datetime.now(NY).date()
+    closed = ny_session_closed(datetime.now(NY))
+    # Drop a partial US cash bar. Futures and crypto keep their own last print;
+    # the caller trims those to the US session when the series is a US close.
+    return bars
+
+
+def completed_us(bars, session_closed_today: bool):
+    today = datetime.now(NY).date()
+    return trim_partial_cash(bars, today, session_closed_today)
+
+
+def read_previous() -> dict:
+    if not OUTPUT.exists():
+        return {}
+    try:
+        return json.loads(OUTPUT.read_text())
+    except json.JSONDecodeError:
+        return {}
+
+
+def keep(previous: dict, key: str, fresh: dict | None, error: str | None) -> dict:
+    if fresh is not None:
+        fresh["stale"] = False
+        fresh["error"] = None
+        return fresh
+    old = previous.get(key)
+    if isinstance(old, dict) and old:
+        kept = dict(old)
+        kept["stale"] = True
+        kept["error"] = error
+        return kept
+    return {"stale": True, "error": error, "missing": True}
+
+
+def build_fed(opener, crumb, meetings, session, cfg, bars_cache) -> dict:
+    meeting = next_meeting(meetings, session)
+    if meeting is None:
+        raise RuntimeError("no upcoming FOMC meeting")
+    pre_year, pre_month = prior_contract_month(meeting, meetings)
+    meet_symbol = futures_symbol(meeting["year"], meeting["month"])
+    pre_symbol = futures_symbol(pre_year, pre_month)
+    next_month = meeting["month"] + 1
+    next_year = meeting["year"]
+    if next_month == 13:
+        next_month = 1
+        next_year += 1
+    next_symbol = futures_symbol(next_year, next_month)
+    prices = {}
+    dates = {}
+    for symbol in (pre_symbol, meet_symbol, next_symbol):
+        if symbol not in bars_cache:
+            bars_cache[symbol] = fetch_yahoo(opener, symbol, crumb)
+            time.sleep(0.05)
+        point = last_on_or_before(bars_cache[symbol], session)
+        if point is None:
+            raise RuntimeError(f"no futures close for {symbol}")
+        dates[symbol] = point[0].isoformat()
+        prices[symbol] = point[1]
+    pre = implied_rate(prices[pre_symbol])
+    post, method = post_meeting_rate(
+        prices[meet_symbol],
+        prices.get(next_symbol),
+        pre,
+        meeting["year"],
+        meeting["month"],
+        meeting["day"],
+        cfg["fedFunds"]["lateMeetingDay"],
+    )
+    if post is None:
+        raise RuntimeError("post-meeting rate unavailable")
+    odds = meeting_odds(pre, post, cfg["fedFunds"]["stepBp"])
+    as_of = min(dates.values())
+    return {
+        "meeting": meeting["date"],
+        "method": method,
+        "preRate": round(pre, 4),
+        "postRate": round(post, 4),
+        "cut": odds["cut"],
+        "hold": odds["hold"],
+        "hike": odds["hike"],
+        "moveBp": odds["moveBp"],
+        "contracts": {symbol: round(prices[symbol], 4) for symbol in prices},
+        "asOf": as_of,
+        "label": cfg["fedFunds"]["label"],
+        "source": cfg["fomcCalendar"],
+    }
+
+
+def wednesday_on_or_before(bars, session: date):
+    chosen = None
+    for day, value in bars:
+        if day <= session and day.weekday() == 2:
+            chosen = (day, value)
+    return chosen
+
+
+def build_liquidity(opener, session, cfg) -> dict:
+    spec = cfg["liquidity"]
+    walcl = fetch_fred(opener, spec["walcl"])
+    tga = fetch_fred(opener, spec["tga"])
+    rrp = fetch_fred(opener, spec["rrp"])
+    walcl_pt = wednesday_on_or_before(walcl, session)
+    if walcl_pt is None:
+        raise RuntimeError("no Wednesday WALCL")
+    day = walcl_pt[0]
+    tga_pt = dict(tga).get(day)
+    rrp_pt = dict(rrp).get(day)
+    if tga_pt is None or rrp_pt is None:
+        raise RuntimeError(f"TGA or RRP missing on {day}")
+    # WALCL and WDTGAL are millions. RRPONTSYD is billions.
+    level = walcl_pt[1] - tga_pt - rrp_pt * 1000.0
+    history = []
+    tga_map = dict(tga)
+    rrp_map = dict(rrp)
+    for obs, value in walcl:
+        if obs.weekday() != 2 or obs not in tga_map or obs not in rrp_map:
+            continue
+        history.append((obs, value - tga_map[obs] - rrp_map[obs] * 1000.0))
+    change_4w = None
+    change_13w = None
+    if len(history) > cfg["liquidity"]["changeWeeks"]:
+        base = history[-1 - cfg["liquidity"]["changeWeeks"]][1]
+        change_4w = None if not base else (history[-1][1] / base - 1.0) * 100.0
+    if len(history) > cfg["liquidity"]["voteWeeks"]:
+        base = history[-1 - cfg["liquidity"]["voteWeeks"]][1]
+        change_13w = None if not base else (history[-1][1] / base - 1.0) * 100.0
+    return {
+        "asOf": day.isoformat(),
+        "millions": round(level, 1),
+        "walcl": walcl_pt[1],
+        "tga": tga_pt,
+        "rrpBillions": rrp_pt,
+        "change4wPct": None if change_4w is None else round(change_4w, 2),
+        "change13wPct": None if change_13w is None else round(change_13w, 2),
+        "units": "WALCL and WDTGAL millions, RRPONTSYD billions, net in millions",
+    }
+
+
+def series_point(bars, session, daily_limit, weekly=False):
+    point = last_on_or_before(bars, session)
+    if point is None:
+        return None
+    limit = daily_limit
+    return {"asOf": point[0].isoformat(), "value": point[1], "stale": stale(point[0], session, limit)}
+
+
+def load_ndx(cfg) -> dict:
+    try:
+        html = http_text(cfg["ndxSource"])
+        start = html.find('id="constituents"')
+        if start < 0:
+            raise RuntimeError("constituents table missing")
+        table = html[start:html.find("</table>", start)]
+        tickers = []
+        for row in re.findall(r"<tr[^>]*>(.*?)</tr>", table, re.S)[1:]:
+            cells = re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)
+            if cells:
+                tickers.append(re.sub("<[^>]+>", "", cells[0]).strip())
+        if len(tickers) < 90:
+            raise RuntimeError("too few Nasdaq-100 tickers")
+        return {"tickers": tickers, "asOf": datetime.now(timezone.utc).date().isoformat(), "source": cfg["ndxSource"], "fallback": False}
+    except Exception as exc:  # noqa: BLE001
+        fallback = json.loads((ROOT / cfg["ndxFallback"]).read_text())
+        fallback["fallback"] = True
+        fallback["error"] = str(exc)
+        return fallback
+
+
+def trend_row(bars, session, kind, lookback):
+    point = last_on_or_before(bars, session)
+    if point is None:
+        return None
+    sma50 = sma_at(bars, session, 50)
+    sma200 = sma_at(bars, session, 200)
+    slope200 = slope(bars, session, 200, lookback)
+    slope50 = slope(bars, session, 50, lookback)
+    last = point[1]
+    row = {
+        "last": clean(last, 4),
+        "asOf": point[0].isoformat(),
+        "sma50": None if sma50 is None else clean(sma50, 4),
+        "sma200": None if sma200 is None else clean(sma200, 4),
+        "slope50": None if slope50 is None else clean(slope50, 4),
+        "slope200": None if slope200 is None else clean(slope200, 4),
+        "rising200": None if slope200 is None else slope200 > 0,
+        "rising50": None if slope50 is None else slope50 > 0,
+    }
+    if kind == "yield":
+        row["vs50bp"] = None if sma50 is None else round((last - sma50) * 100.0, 1)
+        row["vs200bp"] = None if sma200 is None else round((last - sma200) * 100.0, 1)
+    else:
+        row["vs50pct"] = None if not sma50 else round((last / sma50 - 1.0) * 100.0, 2)
+        row["vs200pct"] = None if not sma200 else round((last / sma200 - 1.0) * 100.0, 2)
+    return row
+
+
+def build_changes(current: dict, previous: dict | None, cfg: dict) -> dict:
+    if not previous or not previous.get("session"):
+        return {"session": current["session"], "prior": None, "items": ["No prior session snapshot."]}
+    if previous.get("session") == current["session"]:
+        return previous.get("changes") or {"session": current["session"], "prior": None, "items": ["No prior session snapshot."]}
+    items = []
+    prev_c = previous.get("committee") or {}
+    cur_c = current.get("committee") or {}
+    for key in ("druckenmiller", "tudor", "ackman"):
+        before = (prev_c.get(key) or {}).get("lean")
+        after = (cur_c.get(key) or {}).get("lean")
+        if before != after:
+            items.append(f"{key} lean {before or 'n/a'} → {after or 'n/a'}")
+    if (previous.get("regime") or {}).get("colour") != (current.get("regime") or {}).get("colour"):
+        items.append(f"banner {(previous.get('regime') or {}).get('colour')} → {(current.get('regime') or {}).get('colour')}")
+    prev_trend = {row["id"]: row for row in (previous.get("trend") or {}).get("rows") or []}
+    for row in (current.get("trend") or {}).get("rows") or []:
+        old = prev_trend.get(row["id"])
+        if not old or row.get("last") is None or old.get("last") is None:
+            continue
+        for window in ("sma50", "sma200"):
+            if row.get(window) is None or old.get(window) is None:
+                continue
+            was = old["last"] > old[window]
+            now = row["last"] > row[window]
+            if was != now:
+                items.append(f"{row['id']} crossed {window} {'above' if now else 'below'}")
+        if row.get("kind") == "yield":
+            move = abs(row["last"] - old["last"]) * 100.0
+            if move >= cfg["display"]["largeMoveBp"]:
+                items.append(f"{row['id']} moved {move:.0f} bp")
+        elif old["last"]:
+            move = abs(row["last"] / old["last"] - 1.0) * 100.0
+            if move >= cfg["display"]["largeMovePct"]:
+                items.append(f"{row['id']} moved {move:.1f}%")
+    prev_book = {row["ticker"]: row for row in (previous.get("book") or {}).get("holdings") or []}
+    for row in (current.get("book") or {}).get("holdings") or []:
+        old = prev_book.get(row["ticker"])
+        if not old:
+            continue
+        if row.get("state") == "BREACHED" and old.get("state") != "BREACHED":
+            items.append(f"{row['ticker']} exit breached")
+        if old.get("state") == "BREACHED" and row.get("state") != "BREACHED":
+            items.append(f"{row['ticker']} exit recovered")
+    prev_trig = {row["id"]: row for row in (previous.get("book") or {}).get("triggers") or []}
+    for row in (current.get("book") or {}).get("triggers") or []:
+        old = prev_trig.get(row["id"])
+        if old and old.get("met") != row.get("met"):
+            items.append(f"trigger {row['id']} {'met' if row.get('met') else 'lost'}")
+    if not items:
+        items.append("No colour flip, average cross, exit, trigger, or large move.")
+    return {"session": current["session"], "prior": previous.get("session"), "items": items}
+
+
+def snapshot_for_diff(payload: dict) -> dict:
+    return {
+        "session": payload.get("session"),
+        "regime": {"colour": (payload.get("regime") or {}).get("colour")},
+        "trend": {"rows": (payload.get("trend") or {}).get("rows") or []},
+        "book": {
+            "holdings": (payload.get("book") or {}).get("holdings") or [],
+            "triggers": (payload.get("book") or {}).get("triggers") or [],
+        },
+        "committee": payload.get("committee") or {},
+        "changes": payload.get("changes") or {},
+    }
+
+
+def build() -> dict:
+    cfg = load_config()
+    previous = read_previous()
+    opener = make_opener()
+    crumb: dict = {}
+    now_ny = datetime.now(NY)
+    closed = ny_session_closed(now_ny)
+    spy = completed_us(fetch_yahoo(opener, "SPY", crumb), closed)
+    session = spy[-1][0]
+    errors = {}
+
+    meetings = None
+    try:
+        meetings = parse_fomc(http_text(cfg["fomcCalendar"]))
+    except Exception as exc:  # noqa: BLE001
+        errors["fomc"] = str(exc)
+
+    bars_cache = {"SPY": spy}
+    fed = None
+    if meetings:
+        try:
+            fed = build_fed(opener, crumb, meetings, session, cfg, bars_cache)
+        except Exception as exc:  # noqa: BLE001
+            errors["fed"] = str(exc)
+    else:
+        errors["fed"] = errors.get("fomc")
+
+    treasury = {}
+    try:
+        treasury = fetch_treasury(opener, ["2 Yr", "10 Yr"])
+    except Exception as exc:  # noqa: BLE001
+        errors["treasury"] = str(exc)
+
+    def fred_bars(series):
+        try:
+            return fetch_fred(opener, series)
+        except Exception as exc:  # noqa: BLE001
+            errors[series] = str(exc)
+            return []
+
+    two = treasury.get("2 Yr") or fred_bars("DGS2")
+    ten = treasury.get("10 Yr") or fred_bars("DGS10")
+    real = fred_bars("DFII10")
+    hy = fred_bars("BAMLH0A0HYM2")
+    try:
+        dxy = fetch_yahoo(opener, "DX-Y.NYB", crumb)
+    except Exception as exc:  # noqa: BLE001
+        errors["dxy"] = str(exc)
+        dxy = []
+
+    liquidity = None
+    try:
+        liquidity = build_liquidity(opener, session, cfg)
+    except Exception as exc:  # noqa: BLE001
+        errors["liquidity"] = str(exc)
+
+    lookback = cfg["slopeSessions"]
+    trend_rows = []
+    trend_bars = {}
+    for spec in cfg["trend"]:
+        try:
+            if spec["kind"] == "yield":
+                bars = ten
+            else:
+                bars = fetch_yahoo(opener, spec["symbol"], crumb)
+                if spec["id"] in {"SPX", "NDX", "SOX"}:
+                    bars = completed_us(bars, closed)
+                time.sleep(0.04)
+            trend_bars[spec["id"]] = bars
+            row = trend_row(bars, session if spec["id"] not in {"BTC", "ETH", "GOLD", "WTI", "DXY"} else bars[-1][0], spec["kind"], lookback)
+            if row is None:
+                raise RuntimeError("no close")
+            row.update({"id": spec["id"], "name": spec["name"], "kind": spec["kind"]})
+            trend_rows.append(row)
+        except Exception as exc:  # noqa: BLE001
+            errors[spec["id"]] = str(exc)
+            trend_rows.append({"id": spec["id"], "name": spec["name"], "kind": spec["kind"], "last": None, "asOf": None})
+
+    ndx_list = load_ndx(cfg)
+    above = 0
+    eligible = 0
+    short = 0
+    failed = 0
+    for ticker in ndx_list["tickers"]:
+        symbol = ticker.replace(".", "-")
+        try:
+            bars = completed_us(fetch_yahoo(opener, symbol, crumb), closed)
+            flag = sma_flag([(day, value) for day, value in bars if day <= session], 200)
+            if flag is None:
+                short += 1
+                continue
+            eligible += 1
+            if flag["above"]:
+                above += 1
+        except Exception:  # noqa: BLE001
+            failed += 1
+        time.sleep(0.03)
+    breadth_pct = None if not eligible else round(above / eligible * 100.0, 2)
+
+    book_rows = []
+    prices = {}
+    price_dates = {}
+    for holding in cfg["book"]["holdings"]:
+        ticker = holding["ticker"]
+        try:
+            bars = completed_us(fetch_yahoo(opener, ticker, crumb), closed)
+            point = last_on_or_before(bars, session)
+            if point is None:
+                raise RuntimeError("no close")
+            prices[ticker] = point[1]
+            price_dates[ticker] = point[0].isoformat()
+            distance = (point[1] / holding["exit"] - 1.0) * 100.0
+            if point[1] < holding["exit"]:
+                state = "BREACHED"
+            elif distance <= cfg["display"]["bookAmberPct"]:
+                state = "CLOSE"
+            else:
+                state = "OK"
+            book_rows.append({
+                "ticker": ticker,
+                "weight": holding["weight"],
+                "exit": holding["exit"],
+                "last": clean(point[1], 2),
+                "asOf": point[0].isoformat(),
+                "distancePct": round(distance, 2),
+                "state": state,
+            })
+        except Exception as exc:  # noqa: BLE001
+            errors[ticker] = str(exc)
+            book_rows.append({"ticker": ticker, "weight": holding["weight"], "exit": holding["exit"], "last": None, "asOf": None, "distancePct": None, "state": "n/a"})
+        time.sleep(0.03)
+    book_rows.sort(key=lambda row: (row["distancePct"] is None, row["distancePct"] if row["distancePct"] is not None else 0))
+
+    trigger_rows = []
+    for trigger in cfg["book"]["triggers"]:
+        try:
+            if trigger.get("ratio"):
+                left, right = trigger["ratio"]
+                vals = []
+                for symbol in (left, right):
+                    bars = completed_us(fetch_yahoo(opener, symbol, crumb), closed)
+                    point = last_on_or_before(bars, session)
+                    if point is None:
+                        raise RuntimeError(symbol)
+                    vals.append(point[1])
+                    prices[symbol] = point[1]
+                ratio = vals[0] / vals[1]
+                trigger_rows.append({
+                    "id": trigger["id"],
+                    "label": trigger["label"],
+                    "value": round(ratio, 4),
+                    "level": trigger["level"],
+                    "distancePct": round((ratio / trigger["level"] - 1.0) * 100.0, 2),
+                    "met": ratio > trigger["level"],
+                    "stop": trigger.get("stop"),
+                    "stopHit": ratio < trigger["stop"] if trigger.get("stop") else None,
+                })
+            else:
+                legs = []
+                met = True
+                for leg in trigger["legs"]:
+                    bars = trend_bars.get("SOX") if leg["symbol"] == "^SOX" else completed_us(fetch_yahoo(opener, leg["symbol"], crumb), closed)
+                    point = last_on_or_before(bars, session)
+                    if point is None:
+                        raise RuntimeError(leg["symbol"])
+                    ok = point[1] > leg["level"]
+                    met = met and ok
+                    legs.append({"symbol": leg["symbol"], "last": clean(point[1], 2), "level": leg["level"], "met": ok, "distancePct": round((point[1] / leg["level"] - 1.0) * 100.0, 2)})
+                trigger_rows.append({"id": trigger["id"], "label": trigger["label"], "legs": legs, "met": met})
+        except Exception as exc:  # noqa: BLE001
+            errors[trigger["id"]] = str(exc)
+            trigger_rows.append({"id": trigger["id"], "label": trigger["label"], "met": None, "error": str(exc)})
+
+    rules = cfg["rules"]
+    two_pt = last_on_or_before(two, session)
+    ten_pt = last_on_or_before(ten, session)
+    real_pt = last_on_or_before(real, session)
+    hy_pt = last_on_or_before(hy, session)
+    dxy_pt = last_on_or_before(dxy, session) if dxy else None
+    two_bp = None if change_over(two, session, lookback) is None else change_over(two, session, lookback) * 100.0
+    hy_bp = None if change_over(hy, session, lookback) is None else change_over(hy, session, lookback) * 100.0
+    real_bp = None if change_over(real, session, lookback) is None else change_over(real, session, lookback) * 100.0
+    dxy_pct = pct_change(dxy, session, lookback) if dxy else None
+
+    def usable(point, limit):
+        if point is None or stale(point[0], session, limit):
+            return None
+        return point
+
+    fed_ok = fed and not stale(parse_day(fed["asOf"]), session, cfg["staleDailyDays"])
+    votes = {
+        "policy": vote_policy(fed["cut"] if fed_ok else None, fed["hike"] if fed_ok else None, two_bp if usable(two_pt, cfg["staleDailyDays"]) else None, rules),
+        "liquidity": vote_liquidity(None if not liquidity or stale(parse_day(liquidity["asOf"]), session, cfg["staleWeeklyDays"]) else liquidity.get("change13wPct"), rules),
+        "credit": vote_hy(hy_bp if usable(hy_pt, cfg["staleDailyDays"]) else None, rules),
+        "real": vote_real(real_bp if usable(real_pt, cfg["staleDailyDays"]) else None, rules),
+        "dollar": vote_dollar(dxy_pct if dxy_pt and not stale(dxy_pt[0], session, cfg["staleDailyDays"]) else None, rules),
+        "breadth": vote_breadth(breadth_pct, rules),
+    }
+    druck = druckenmiller(votes, rules)
+
+    def trend_input(ident):
+        row = next((item for item in trend_rows if item["id"] == ident), None)
+        if not row or row.get("last") is None:
+            return None
+        return row
+
+    breaches = sum(1 for row in book_rows if row.get("state") == "BREACHED")
+    tudor_read = tudor({"spx": trend_input("SPX"), "ndx": trend_input("NDX")}, rules, breaches, True)
+    longs = []
+    for ident in ("SOX", "BTC", "ETH", "GOLD", "WTI"):
+        row = trend_input(ident)
+        if row and row.get("sma200") is not None and row.get("rising200"):
+            if row["last"] > row["sma200"]:
+                longs.append(ident)
+    tudor_read["aboveRising200"] = longs
+
+    ack = ackman({
+        "hy": None if not usable(hy_pt, cfg["staleDailyDays"]) else hy_pt[1],
+        "prices": prices,
+        "exits": {item["ticker"]: item["exit"] for item in cfg["book"]["holdings"]},
+        "names": cfg["ackmanHoldings"],
+        "hike": None if not fed_ok else fed["hike"] >= rules["policyHikeOdds"],
+        "realUp": None if real_bp is None or not usable(real_pt, cfg["staleDailyDays"]) else real_bp >= rules["realYieldBp"],
+        "breadthLow": None if breadth_pct is None else breadth_pct <= rules["breadthLow"],
+        "spxBelow": None if not trend_input("SPX") or trend_input("SPX").get("sma200") is None else trend_input("SPX")["last"] < trend_input("SPX")["sma200"],
+    }, rules, True)
+
+    spread = None
+    if two_pt and ten_pt:
+        spread = round((ten_pt[1] - two_pt[1]) * 100.0, 1)
+
+    regime = {
+        "colour": banner_colour(druck.get("lean")),
+        "lean": druck.get("lean"),
+        "fed": fed,
+        "twoYear": None if not two_pt else {"value": two_pt[1], "asOf": two_pt[0].isoformat(), "change20dBp": None if two_bp is None else round(two_bp, 1), "vote": votes["policy"]},
+        "tenYear": None if not ten_pt else {"value": ten_pt[1], "asOf": ten_pt[0].isoformat()},
+        "spreadBp": spread,
+        "real": None if not real_pt else {"value": real_pt[1], "asOf": real_pt[0].isoformat(), "change20dBp": None if real_bp is None else round(real_bp, 1), "vote": votes["real"]},
+        "dollar": None if not dxy_pt else {"value": clean(dxy_pt[1], 3), "asOf": dxy_pt[0].isoformat(), "change20dPct": None if dxy_pct is None else round(dxy_pct, 2), "vote": votes["dollar"]},
+        "liquidity": liquidity,
+        "hy": None if not hy_pt else {"value": hy_pt[1], "asOf": hy_pt[0].isoformat(), "change20dBp": None if hy_bp is None else round(hy_bp, 1), "vote": votes["credit"]},
+        "breadthPct": breadth_pct,
+        "votes": votes,
+    }
+
+    committee = {
+        "label": "Rules we wrote, based on each investor's published approach. These are not their views, and they are not involved.",
+        "druckenmiller": druck,
+        "tudor": tudor_read,
+        "ackman": ack,
+        "disagreement": disagreement([druck.get("lean"), tudor_read.get("lean"), ack.get("lean")]),
+    }
+
+    generated = datetime.now(timezone.utc).replace(microsecond=0)
+    payload = {
+        "session": session.isoformat(),
+        "generatedAt": generated.isoformat().replace("+00:00", "Z"),
+        "generatedAtSydney": generated.astimezone(SYDNEY).strftime("%Y-%m-%d %H:%M %Z"),
+        "slopeSessions": lookback,
+        "regime": regime,
+        "trend": {
+            "rows": trend_rows,
+            "breadth": {
+                "above": above,
+                "eligible": eligible,
+                "short": short,
+                "failed": failed,
+                "pct": breadth_pct,
+                "asOf": ndx_list.get("asOf"),
+                "source": ndx_list.get("source"),
+                "fallback": ndx_list.get("fallback"),
+            },
+        },
+        "book": {"note": cfg["book"]["note"], "amberPct": cfg["display"]["bookAmberPct"], "holdings": book_rows, "triggers": trigger_rows},
+        "committee": committee,
+        "errors": errors,
+        "reserved": ["section3", "section4", "section5", "section6", "section8"],
+    }
+
+    # Keep last-good blocks when a source failed on this run.
+    if previous:
+        if fed is None and (previous.get("regime") or {}).get("fed"):
+            payload["regime"]["fed"] = previous["regime"]["fed"]
+            payload["regime"]["fed"]["stale"] = True
+        if liquidity is None and (previous.get("regime") or {}).get("liquidity"):
+            payload["regime"]["liquidity"] = previous["regime"]["liquidity"]
+            payload["regime"]["liquidity"]["stale"] = True
+
+    prior = previous.get("priorSnapshot")
+    if previous.get("session") and previous.get("session") != payload["session"]:
+        prior = snapshot_for_diff(previous)
+    elif previous.get("session") == payload["session"]:
+        prior = previous.get("priorSnapshot")
+    payload["changes"] = build_changes(payload, prior, cfg)
+    payload["priorSnapshot"] = prior
+    return payload
+
+
+def write_output(payload: dict) -> None:
+    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
+    tmp = OUTPUT.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(payload, indent=2) + "\n")
+    tmp.replace(OUTPUT)
+
+
+def self_test() -> None:
+    cfg = load_config()
+    rules = cfg["rules"]
+    odds = meeting_odds(4.00, 3.75, 25)
+    assert odds["cut"] == 100 and odds["hold"] == 0 and odds["hike"] == 0
+    odds = meeting_odds(4.00, 4.00, 25)
+    assert odds["hold"] == 100
+    odds = meeting_odds(4.00, 4.125, 25)
+    assert odds["hike"] == 50 and odds["hold"] == 50
+    # January 2027 has 31 days. A meeting on the 14th is day-weighted.
+    post, method = post_meeting_rate(95.90, 95.80, 4.00, 2027, 1, 14, 20)
+    assert method == "day-weighted" and post is not None
+    post, method = post_meeting_rate(95.90, 95.70, 4.00, 2027, 1, 27, 20)
+    assert method == "next-month" and abs(post - 4.30) < 1e-9
+    assert futures_symbol(2027, 1) == "ZQF27.CBT"
+    assert futures_symbol(2027, 2) == "ZQG27.CBT"
+
+    votes = {"policy": 1, "liquidity": 1, "credit": 1, "real": 0, "dollar": 0, "breadth": 1}
+    assert druckenmiller(votes, rules)["lean"] == "BULLISH"
+    votes = {"policy": -1, "liquidity": -1, "credit": -1, "real": 0, "dollar": 0, "breadth": 0}
+    assert druckenmiller(votes, rules)["lean"] == "DEFENSIVE"
+    votes = {"policy": -1, "liquidity": 0, "credit": -1, "real": 0, "dollar": 0, "breadth": -1}
+    assert druckenmiller(votes, rules)["lean"] == "DEFENSIVE"
+    votes = {"policy": 1, "liquidity": 1, "credit": -1, "real": 1, "dollar": 0, "breadth": 0}
+    assert druckenmiller(votes, rules)["lean"] == "NEUTRAL"
+    votes = {"policy": 1, "liquidity": None, "credit": None, "real": 1, "dollar": 1, "breadth": 1}
+    assert druckenmiller(votes, rules)["lean"] is None
+    votes = {"policy": 1, "liquidity": 1, "credit": 1, "real": None, "dollar": None, "breadth": 1}
+    assert druckenmiller(votes, rules)["lean"] == "BULLISH"
+
+    up = {"last": 110, "sma200": 100, "sma50": 105, "slope200": 1}
+    assert tudor({"spx": up, "ndx": up}, rules, 0, True)["lean"] == "BULLISH"
+    down = {"last": 90, "sma200": 100, "sma50": 95, "slope200": -1}
+    assert tudor({"spx": down, "ndx": down}, rules, 0, True)["lean"] == "DEFENSIVE"
+    assert tudor({"spx": up, "ndx": up}, rules, 3, True)["lean"] == "NEUTRAL"
+    assert tudor({"spx": {"last": 110}, "ndx": up}, rules, 0, True)["lean"] is None
+    flat = {"last": 100.5, "sma200": 100, "sma50": 99, "slope200": 0.2}
+    assert tudor({"spx": flat, "ndx": up}, rules, 0, True)["borderline"] is True
+
+    base = {
+        "hy": 5.2,
+        "prices": {name: 10 for name in cfg["ackmanHoldings"]},
+        "exits": {name: 9 for name in cfg["ackmanHoldings"]},
+        "names": cfg["ackmanHoldings"],
+        "hike": False,
+        "realUp": False,
+        "breadthLow": False,
+        "spxBelow": False,
+    }
+    assert ackman(base, rules, True)["lean"] == "BULLISH"
+    tight = dict(base, hy=2.8, hike=True, realUp=True)
+    assert ackman(tight, rules, True)["lean"] == "DEFENSIVE"
+    broken = dict(base, hy=4.0, prices={"MSFT": 8, "META": 8, "AAPL": 10, "ADP": 10, "GILD": 10})
+    assert ackman(broken, rules, True)["lean"] == "DEFENSIVE"
+    assert ackman(broken, rules, False)["lean"] == "NEUTRAL"
+    assert ackman(dict(base, hy=None), rules, True)["lean"] is None
+    split = disagreement(["BULLISH", "NEUTRAL", "DEFENSIVE"])
+    assert split["split"] and "Split" in split["text"]
+
+    same = {"session": "2026-12-28", "changes": {"items": ["kept"]}}
+    assert build_changes({"session": "2026-12-28"}, same, cfg)["items"] == ["kept"]
+    first = build_changes({"session": "2026-12-28"}, None, cfg)
+    assert first["items"] == ["No prior session snapshot."]
+    print("morning self-test ok")
+
+
+def fred_long(opener, series: str) -> list:
+    import csv
+    import io
+    from fetch_markets import http_bytes
+
+    url = f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series}&cosd=2024-06-01"
+    text = http_bytes(opener, url, timeout=40, attempts=2).decode("utf-8-sig")
+    bars = []
+    for row in csv.DictReader(io.StringIO(text)):
+        raw = (row.get(series) or "").strip()
+        if raw in ("", "."):
+            continue
+        bars.append((parse_day(row["observation_date"]), float(raw)))
+    return bars
+
+
+def backtest() -> None:
+    """Past-year lean counts. Uses only observations dated on or before each session.
+
+    Book exits are today's levels, so Tudor Jones and Ackman run without the book tests.
+    Nasdaq-100 membership is today's list. Fed odds use futures closes available that day.
+    """
+    cfg = load_config()
+    rules = cfg["rules"]
+    opener = make_opener()
+    crumb: dict = {}
+    meetings = parse_fomc(http_text(cfg["fomcCalendar"]))
+    spx = fetch_yahoo(opener, "^GSPC", crumb)
+    ndx = fetch_yahoo(opener, "^NDX", crumb)
+    dxy = fetch_yahoo(opener, "DX-Y.NYB", crumb)
+    two = fred_long(opener, "DGS2")
+    hy = fred_long(opener, "BAMLH0A0HYM2")
+    real = fred_long(opener, "DFII10")
+    walcl = fred_long(opener, "WALCL")
+    tga = fred_long(opener, "WDTGAL")
+    rrp = fred_long(opener, "RRPONTSYD")
+    ndx_list = json.loads((ROOT / cfg["ndxFallback"]).read_text())["tickers"]
+    member_bars = {}
+    for ticker in ndx_list:
+        try:
+            member_bars[ticker] = fetch_yahoo(opener, ticker.replace(".", "-"), crumb)
+        except Exception as exc:  # noqa: BLE001
+            print(f"backtest skip {ticker}: {exc}", file=sys.stderr)
+        time.sleep(0.03)
+    futures = {}
+
+    def fut(symbol):
+        if symbol not in futures:
+            try:
+                futures[symbol] = fetch_yahoo(opener, symbol, crumb)
+            except Exception:
+                futures[symbol] = []
+        return futures[symbol]
+
+    sessions = [day for day, _ in spx if day >= date(2025, 12, 29) and day <= spx[-1][0]]
+    counts = {name: {"BULLISH": 0, "NEUTRAL": 0, "DEFENSIVE": 0, "NONE": 0, "flips": 0} for name in ("druckenmiller", "tudor", "ackman")}
+    prev = {name: None for name in counts}
+    fed_missing = 0
+    for session in sessions:
+        look = cfg["slopeSessions"]
+        two_bp = None if change_over(two, session, look) is None else change_over(two, session, look) * 100
+        hy_bp = None if change_over(hy, session, look) is None else change_over(hy, session, look) * 100
+        real_bp = None if change_over(real, session, look) is None else change_over(real, session, look) * 100
+        dxy_pct = pct_change(dxy, session, look)
+        hy_pt = last_on_or_before(hy, session)
+        # liquidity 13-week change on Wednesdays available by session
+        hist = []
+        tga_map, rrp_map = dict(tga), dict(rrp)
+        for day, value in walcl:
+            if day <= session and day.weekday() == 2 and day in tga_map and day in rrp_map:
+                hist.append(value - tga_map[day] - rrp_map[day] * 1000)
+        liq = None
+        if len(hist) > 13 and hist[-14]:
+            liq = (hist[-1] / hist[-14] - 1) * 100
+        above = eligible = 0
+        for bars in member_bars.values():
+            flag = sma_flag([(day, value) for day, value in bars if day <= session], 200)
+            if flag is None:
+                continue
+            eligible += 1
+            above += int(flag["above"])
+        breadth = None if not eligible else above / eligible * 100
+        fed_cut = fed_hike = None
+        meeting = next_meeting(meetings, session)
+        if meeting:
+            pre_y, pre_m = prior_contract_month(meeting, meetings)
+            pre_pt = last_on_or_before(fut(futures_symbol(pre_y, pre_m)), session)
+            meet_pt = last_on_or_before(fut(futures_symbol(meeting["year"], meeting["month"])), session)
+            nxt_m = meeting["month"] + 1
+            nxt_y = meeting["year"] + (1 if nxt_m == 13 else 0)
+            nxt_m = 1 if nxt_m == 13 else nxt_m
+            nxt_pt = last_on_or_before(fut(futures_symbol(nxt_y, nxt_m)), session)
+            if pre_pt and meet_pt:
+                pre = implied_rate(pre_pt[1])
+                post, _method = post_meeting_rate(meet_pt[1], None if not nxt_pt else nxt_pt[1], pre, meeting["year"], meeting["month"], meeting["day"], cfg["fedFunds"]["lateMeetingDay"])
+                if post is not None:
+                    odds = meeting_odds(pre, post, cfg["fedFunds"]["stepBp"])
+                    fed_cut, fed_hike = odds["cut"], odds["hike"]
+        if fed_cut is None:
+            fed_missing += 1
+        votes = {
+            "policy": vote_policy(fed_cut, fed_hike, two_bp, rules),
+            "liquidity": vote_liquidity(liq, rules),
+            "credit": vote_hy(hy_bp, rules),
+            "real": vote_real(real_bp, rules),
+            "dollar": vote_dollar(dxy_pct, rules),
+            "breadth": vote_breadth(breadth, rules),
+        }
+        druck = druckenmiller(votes, rules)["lean"]
+        spx_row = trend_row(spx, session, "price", look)
+        ndx_row = trend_row(ndx, session, "price", look)
+        tud = tudor({"spx": spx_row, "ndx": ndx_row}, rules, None, False)["lean"]
+        ack = ackman({
+            "hy": None if not hy_pt else hy_pt[1],
+            "prices": {name: 1 for name in cfg["ackmanHoldings"]},
+            "exits": {name: 0 for name in cfg["ackmanHoldings"]},
+            "names": cfg["ackmanHoldings"],
+            "hike": None if fed_hike is None else fed_hike >= rules["policyHikeOdds"],
+            "realUp": None if real_bp is None else real_bp >= rules["realYieldBp"],
+            "breadthLow": None if breadth is None else breadth <= rules["breadthLow"],
+            "spxBelow": None if not spx_row or spx_row.get("sma200") is None else spx_row["last"] < spx_row["sma200"],
+        }, rules, False)["lean"]
+        for name, lean in (("druckenmiller", druck), ("tudor", tud), ("ackman", ack)):
+            key = lean or "NONE"
+            counts[name][key] += 1
+            if prev[name] is not None and prev[name] != key:
+                counts[name]["flips"] += 1
+            prev[name] = key
+    print(json.dumps({"sessions": len(sessions), "fedMissing": fed_missing, "counts": counts}, indent=2))
+
+
+def main() -> None:
+    if "--self-test" in sys.argv:
+        self_test()
+        return
+    if "--backtest" in sys.argv:
+        backtest()
+        return
+    try:
+        payload = build()
+    except Exception as exc:  # noqa: BLE001
+        print(f"morning failed, left the last file: {exc}", file=sys.stderr)
+        raise SystemExit(1) from exc
+    write_output(payload)
+    print(f"wrote {OUTPUT.relative_to(ROOT)} session={payload['session']} colour={payload['regime']['colour']}")
+
+
+if __name__ == "__main__":
+    main()

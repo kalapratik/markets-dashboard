@@ -1370,51 +1370,52 @@ function renderMorning(data) {
   host.append(meta);
 
   const regime = data.regime || {};
-  const banner = el("section", "panel");
-  const title = el("h2", null, "REGIME");
+  const banner = el("section", `panel regime-banner ${regime.colour || "grey"}`);
   const lean = regime.lean || "NO READ";
-  const mark = el("span", `regime ${regime.colour === "green" ? "up" : regime.colour === "red" ? "down" : regime.colour === "amber" ? "neut" : "flat"}`, lean);
-  mark.title = "Banner colour is the Druckenmiller framework lean.";
-  title.append(mark);
+  const score = regime.score == null ? "n/a" : regime.score;
+  const title = el("h2", regime.colour === "green" ? "up" : regime.colour === "red" ? "down" : regime.colour === "amber" ? "neut" : null, `${lean}, score ${score}`);
+  title.title = "Banner colour is the Druckenmiller framework lean.";
   banner.append(title);
   const fed = regime.fed || {};
-  const regimeLines = [];
-  const fedText = fed.cut == null
+  const fedValue = fed.cut == null
     ? "n/a"
-    : `cut ${fed.cut}% · hold ${fed.hold}% · hike ${fed.hike}% · meeting ${fed.meeting ? fmtDate(fed.meeting) : "n/a"}`;
-  regimeLines.push(["Fed odds", fedText, fed.asOf, regime.votes && regime.votes.policy, true]);
-  const voteRows = [
-    ["2y", regime.twoYear, regime.votes && regime.votes.policy, true, "%"],
-    ["10y", regime.tenYear, null, false, "%"],
-    ["2s10s", regime.spreadBp == null ? null : { value: regime.spreadBp, asOf: regime.tenYear && regime.tenYear.asOf }, null, false, " bp"],
-    ["10y real", regime.real, regime.votes && regime.votes.real, true, "%"],
-    ["Dollar", regime.dollar, regime.votes && regime.votes.dollar, true, ""],
-    ["Net liquidity", regime.liquidity, regime.votes && regime.votes.liquidity, true, ""],
-    ["HY spread", regime.hy, regime.votes && regime.votes.credit, true, "%"],
-    ["NDX > 200D", regime.breadthPct == null ? null : { value: regime.breadthPct, asOf: data.trend && data.trend.breadth && data.trend.breadth.asOf }, regime.votes && regime.votes.breadth, true, "%"],
-  ];
-  for (const [label, point, vote, coloured, suffix] of voteRows) {
-    let value = "n/a";
-    let asOf = point && point.asOf;
-    if (label === "Net liquidity" && point && point.millions != null) {
-      value = `${(point.millions / 1000).toFixed(0)}bn · 4w ${point.change4wPct == null ? "n/a" : signed(point.change4wPct, "%")}`;
-    } else if (point && point.value != null) {
-      value = `${label === "2s10s" ? point.value : px(point.value, label === "Dollar" ? 2 : 2)}${suffix}`;
-    }
-    regimeLines.push([label, value, asOf, vote, coloured]);
-  }
-  for (const [label, value, asOf, vote, coloured] of regimeLines) {
-    const line = el("div", "committee-line");
-    line.append(el("span", "sym", label));
-    const cell = el("span", coloured ? voteClass(vote) : null, value);
-    if (coloured) cell.title = `Vote ${vote == null ? "n/a" : vote}. Banner colour is the Druckenmiller framework lean.`;
-    if (label === "Fed odds") cell.title = fed.label || "Our estimate from fed funds futures, not CME FedWatch";
-    line.append(cell);
-    line.append(el("span", "lbl", asOf ? fmtDate(asOf) : "n/a"));
-    banner.append(line);
-  }
-  const note = el("div", "morning-note", fed.label || "Our estimate from fed funds futures, not CME FedWatch");
-  banner.append(note);
+    : `cut ${fed.cut}% · hold ${fed.hold}% · hike25 ${fed.hike25}% · hike50 ${fed.hike50}%`;
+  const regimeRows = [];
+  const addRegime = (label, value, d1, w1, longer, vote, asOf, tip) => {
+    const name = td(label, "name");
+    if (tip) name.title = tip;
+    const val = td(value, vote === 1 ? "up" : vote === -1 ? "down" : vote === 0 ? "neut" : null);
+    if (tip) val.title = tip;
+    regimeRows.push([name, val, td(d1), td(w1), td(longer), td(vote == null ? "—" : String(vote)), td(asOf ? fmtDate(asOf) : "n/a", "date")]);
+  };
+  addRegime("Fed odds", fedValue, "n/a", "n/a", fed.moveBp == null ? "n/a" : signed(fed.moveBp, " bp"), regime.votes && regime.votes.policy, fed.asOf, fed.label || "Our estimate from fed funds futures, not CME FedWatch");
+  const two = regime.twoYear || {};
+  addRegime("2y", two.value == null ? "n/a" : `${px(two.value)}%`, signed(two.d1Bp, " bp"), signed(two.w1Bp, " bp"), signed(two.change20dBp, " bp"), regime.votes && regime.votes.policy, two.asOf);
+  const ten = regime.tenYear || {};
+  addRegime("10y", ten.value == null ? "n/a" : `${px(ten.value)}%`, signed(ten.d1Bp, " bp"), signed(ten.w1Bp, " bp"), signed(ten.change20dBp, " bp"), null, ten.asOf);
+  addRegime("2s10s", regime.spreadBp == null ? "n/a" : `${regime.spreadBp} bp`, "n/a", "n/a", "n/a", null, ten.asOf);
+  const real = regime.real || {};
+  addRegime("10y real", real.value == null ? "n/a" : `${px(real.value)}%`, signed(real.d1Bp, " bp"), signed(real.w1Bp, " bp"), signed(real.change20dBp, " bp"), regime.votes && regime.votes.real, real.asOf);
+  const dollar = regime.dollar || {};
+  addRegime("Dollar", dollar.value == null ? "n/a" : px(dollar.value), signed(dollar.d1Pct, "%"), signed(dollar.w1Pct, "%"), signed(dollar.change20dPct, "%"), regime.votes && regime.votes.dollar, dollar.asOf);
+  const liq = regime.liquidity || {};
+  addRegime("Net liquidity", liq.millions == null ? "n/a" : `${(liq.millions / 1000).toFixed(0)}bn`, "n/a", signed(liq.change4wPct, "%"), signed(liq.change13wPct, "%"), regime.votes && regime.votes.liquidity, liq.asOf, "4-week change is in the 1W column. 13-week change is the vote input.");
+  const hy = regime.hy || {};
+  addRegime("HY spread", hy.value == null ? "n/a" : `${px(hy.value)}%`, signed(hy.d1Bp, " bp"), signed(hy.w1Bp, " bp"), signed(hy.change20dBp, " bp"), regime.votes && regime.votes.credit, hy.asOf);
+  const breadthInfo = (data.trend && data.trend.breadth) || {};
+  addRegime("NDX > 200D", regime.breadthPct == null ? "n/a" : `${regime.breadthPct}%`, "n/a", "n/a", "n/a", regime.votes && regime.votes.breadth, regime.breadthAsOf, `Price date ${regime.breadthAsOf || "n/a"}. Constituent list ${breadthInfo.listAsOf || "n/a"}.`);
+  const regimeTable = morningTable(["INPUT", "VALUE", "1D", "1W", "20D", "VOTE", "DATE"], regimeRows);
+  regimeTable.querySelectorAll("th").forEach((th, index) => {
+    if (index === 2 || index === 3) th.classList.add("hide-sm");
+    if (index === 6) th.classList.add("date");
+  });
+  regimeRows.forEach((cells) => {
+    cells[2].classList.add("hide-sm");
+    cells[3].classList.add("hide-sm");
+  });
+  banner.append(regimeTable);
+  banner.append(el("div", "morning-note", fed.label || "Our estimate from fed funds futures, not CME FedWatch"));
+  if (fed.check && fed.check.mismatch) banner.append(el("div", "morning-note", `Futures cross-check mismatch ${fed.check.gapBp} bp`));
   host.append(banner);
 
   const trend = el("section", "panel");
@@ -1423,23 +1424,36 @@ function renderMorning(data) {
   for (const row of (data.trend && data.trend.rows) || []) {
     const vs50 = row.kind === "yield" ? signed(row.vs50bp, " bp") : signed(row.vs50pct, "%");
     const vs200 = row.kind === "yield" ? signed(row.vs200bp, " bp") : signed(row.vs200pct, "%");
-    const slope = row.rising200 == null ? "n/a" : row.rising200 ? "rising" : "falling";
+    const slope50 = row.rising50 == null ? "n/a" : row.rising50 ? "rising" : "falling";
+    const slope200 = row.rising200 == null ? "n/a" : row.rising200 ? "rising" : "falling";
     const name = td(row.name, "name");
+    if (row.closeNote) name.title = row.closeNote;
+    const above50 = row.sma50 == null || row.last == null ? null : row.last > row.sma50;
+    const above200 = row.sma200 == null || row.last == null ? null : row.last > row.sma200;
     trendRows.push([
       name,
-      td(px(row.last, row.kind === "yield" ? 2 : 2)),
-      td(row.asOf ? fmtDate(row.asOf) : "n/a"),
-      td(vs50),
-      td(vs200),
-      td(slope),
+      td(px(row.last, 2)),
+      td(row.asOf ? fmtDate(row.asOf) : "n/a", "date"),
+      td(vs50, above50 == null ? null : above50 ? "up" : "down"),
+      td(vs200, above200 == null ? null : above200 ? "up" : "down"),
+      td(slope50),
+      td(slope200),
     ]);
   }
-  trend.append(morningTable(["NAME", "LAST", "DATE", "VS 50D", "VS 200D", "200D SLOPE"], trendRows));
+  const trendTable = morningTable(["NAME", "LAST", "DATE", "VS 50D", "VS 200D", "50D", "200D"], trendRows);
+  trendTable.querySelectorAll("th")[2].classList.add("date");
+  trendTable.querySelectorAll("th")[5].classList.add("hide-sm");
+  trendTable.querySelectorAll("th")[6].classList.add("hide-sm");
+  trendRows.forEach((cells) => {
+    cells[5].classList.add("hide-sm");
+    cells[6].classList.add("hide-sm");
+  });
+  trend.append(trendTable);
   const breadth = (data.trend && data.trend.breadth) || {};
   const breadthLine = el("div", "morning-note", breadth.pct == null
     ? "Nasdaq-100 above 200D: n/a"
-    : `Nasdaq-100 above 200D: ${breadth.above}/${breadth.eligible} · ${breadth.pct}% · short ${breadth.short || 0} · list ${breadth.asOf || "n/a"}`);
-  breadthLine.title = `Slope is today's average minus its value ${data.slopeSessions || 20} trading days ago.`;
+    : `Nasdaq-100 above 200D: ${breadth.above}/${breadth.eligible} · ${breadth.pct}% · short ${breadth.short || 0} · ${fmtDate(breadth.asOf)}`);
+  breadthLine.title = `Price date ${breadth.asOf || "n/a"}. Constituent list ${breadth.listAsOf || "n/a"}. Slope is today's average minus its value ${data.slopeSessions || 20} trading days ago.`;
   trend.append(breadthLine);
   host.append(trend);
 
@@ -1448,22 +1462,64 @@ function renderMorning(data) {
   bookPanel.append(el("h2", null, "BOOK"));
   const bookRows = [];
   for (const row of book.holdings || []) {
-    const state = td(row.state || "n/a", row.state === "BREACHED" ? "down" : row.state === "CLOSE" ? "neut" : null);
+    const state = td(row.state || "n/a", row.state === "BREACHED" ? "down" : row.state === "NEAR EXIT" ? "neut" : null);
     bookRows.push([
       td(row.ticker, "name"),
       td(row.weight == null ? "n/a" : `${row.weight}%`),
       td(px(row.last, 2)),
-      td(row.asOf ? fmtDate(row.asOf) : "n/a"),
+      td(row.asOf ? fmtDate(row.asOf) : "n/a", "date"),
       td(px(row.exit, 2)),
       td(signed(row.distancePct, "%")),
       state,
     ]);
   }
-  bookPanel.append(morningTable(["TICKER", "WGT", "LAST", "DATE", "EXIT", "DIST", "STATE"], bookRows));
+  const bookTable = morningTable(["TICKER", "WGT", "LAST", "DATE", "EXIT", "DIST", "STATE"], bookRows);
+  bookTable.querySelectorAll("th")[3].classList.add("date");
+  bookPanel.append(bookTable);
+  const triggerRows = [];
   for (const trigger of book.triggers || []) {
-    const line = el("div", "morning-note", `${trigger.label} · ${trigger.met == null ? "n/a" : trigger.met ? "MET" : "NOT MET"}`);
-    bookPanel.append(line);
+    if (trigger.legs) {
+      for (const leg of trigger.legs) {
+        triggerRows.push([
+          td(leg.symbol, "name"),
+          td(px(leg.last, 2)),
+          td(String(leg.level)),
+          td(signed(leg.distancePct, "%")),
+          td(leg.met ? "MET" : "NOT MET", leg.met ? "up" : "down"),
+        ]);
+      }
+      triggerRows.push([
+        td(trigger.label, "name"),
+        td(""),
+        td(""),
+        td(""),
+        td(trigger.met == null ? "n/a" : trigger.met ? "MET" : "NOT MET", trigger.met ? "up" : "down"),
+      ]);
+    } else {
+      triggerRows.push([
+        td(trigger.label, "name"),
+        td(trigger.value == null ? "n/a" : String(trigger.value)),
+        td(trigger.level == null ? "n/a" : String(trigger.level)),
+        td(signed(trigger.distancePct, "%")),
+        td(trigger.met == null ? "n/a" : trigger.met ? "MET" : "NOT MET", trigger.met ? "up" : "down"),
+      ]);
+      if (trigger.stop != null) {
+        const stopDist = trigger.value == null ? null : Math.round((trigger.value / trigger.stop - 1) * 10000) / 100;
+        triggerRows.push([
+          td("NVDA/AMD stop", "name"),
+          td(trigger.value == null ? "n/a" : String(trigger.value)),
+          td(String(trigger.stop)),
+          td(signed(stopDist, "%")),
+          td(trigger.stopHit ? "STOP HIT" : "ABOVE STOP", trigger.stopHit ? "down" : "up"),
+        ]);
+      }
+    }
   }
+  const triggerTable = morningTable(["TRIGGER", "LAST", "LEVEL", "DIST", "STATE"], triggerRows);
+  triggerTable.querySelector("table").classList.add("trigger-table");
+  triggerTable.querySelectorAll("th")[2].classList.add("hide-sm");
+  triggerRows.forEach((cells) => cells[2].classList.add("hide-sm"));
+  bookPanel.append(triggerTable);
   bookPanel.append(el("div", "morning-note", book.note || "Exits and triggers are prompts to review, not orders."));
   host.append(bookPanel);
 
@@ -1477,8 +1533,13 @@ function renderMorning(data) {
     line.append(el("span", "sym", label));
     const leanMark = el("span", voteClass(read.lean === "BULLISH" ? 1 : read.lean === "DEFENSIVE" ? -1 : read.lean === "NEUTRAL" ? 0 : null), read.lean || "NO READ");
     line.append(leanMark);
-    line.append(el("span", "lbl", read.text || read.change || ""));
-    if (read.change && read.text) line.append(el("span", "lbl", read.change));
+    if (key === "druckenmiller" && read.total != null) line.append(el("span", "lbl", `score ${read.total}`));
+    if (key === "druckenmiller" && read.votes) {
+      line.append(el("span", "lbl", Object.entries(read.votes).map(([name, vote]) => `${name} ${vote == null ? "n/a" : vote}`).join(" · ")));
+    }
+    if (key === "ackman") line.append(el("span", "lbl", read.text || ""));
+    line.append(el("span", "lbl", `Would change it: ${read.change || read.text || "n/a"}`));
+    if (key === "tudor") line.append(el("span", "lbl", `Above a rising 200D: ${(read.aboveRising200 && read.aboveRising200.length) ? read.aboveRising200.join(", ") : "none"}`));
     if (read.note) line.append(el("span", "lbl", read.note));
     if (read.borderline) line.append(el("span", "tag", "BORDERLINE"));
     line.title = JSON.stringify(read);

@@ -107,20 +107,53 @@ def implied_rate(price: float) -> float:
 
 
 def meeting_odds(pre_rate: float, post_rate: float, step_bp: float) -> dict:
+    """Split the implied move across hold, 25 bp, and 50 bp outcomes.
+
+    A move inside one step is a mix of hold and one step. A move between one
+    and two steps is a mix of those two steps. The cut and hike totals are the
+    probability of any cut or any hike, and they are not capped without saying so.
+    """
     move_bp = (post_rate - pre_rate) * 100.0
-    if move_bp >= 0:
-        hike = min(move_bp / step_bp, 1.0)
-        cut = 0.0
+    cut25 = cut50 = hike25 = hike50 = 0.0
+    hold = 0.0
+    mag = abs(move_bp)
+    if mag <= step_bp:
+        step = mag / step_bp
+        hold = 1.0 - step
+        if move_bp >= 0:
+            hike25 = step
+        else:
+            cut25 = step
+    elif mag <= 2 * step_bp:
+        far = (mag - step_bp) / step_bp
+        near = 1.0 - far
+        if move_bp >= 0:
+            hike25, hike50 = near, far
+        else:
+            cut25, cut50 = near, far
+    elif move_bp > 0:
+        hike50 = 1.0
     else:
-        cut = min(-move_bp / step_bp, 1.0)
-        hike = 0.0
-    hold = 1.0 - hike - cut
+        cut50 = 1.0
     return {
         "moveBp": round(move_bp, 2),
-        "cut": round(cut * 100.0, 2),
+        "cut": round((cut25 + cut50) * 100.0, 2),
         "hold": round(hold * 100.0, 2),
-        "hike": round(hike * 100.0, 2),
+        "hike": round((hike25 + hike50) * 100.0, 2),
+        "cut25": round(cut25 * 100.0, 2),
+        "cut50": round(cut50 * 100.0, 2),
+        "hike25": round(hike25 * 100.0, 2),
+        "hike50": round(hike50 * 100.0, 2),
     }
+
+
+def contract_check(month_price: float, pre_rate: float, post_rate: float, year: int, month: int, day: int) -> dict:
+    """Compare the meeting-month futures average with the day-weighted pre/post rates."""
+    days = calendar.monthrange(year, month)[1]
+    implied = (day * pre_rate + (days - day) * post_rate) / days
+    market = implied_rate(month_price)
+    gap_bp = (implied - market) * 100.0
+    return {"implied": round(implied, 4), "market": round(market, 4), "gapBp": round(gap_bp, 2), "mismatch": abs(gap_bp) > 3}
 
 
 def post_meeting_rate(month_price: float, next_price: float | None, pre_rate: float, year: int, month: int, day: int, late_day: int):
@@ -173,20 +206,8 @@ def next_meeting(meetings: list[dict], session: date) -> dict | None:
     return upcoming[0] if upcoming else None
 
 
-def prior_contract_month(meeting: dict, meetings: list[dict]) -> tuple[int, int]:
-    year, month = meeting["year"], meeting["month"]
-    month -= 1
-    if month == 0:
-        month = 12
-        year -= 1
-    # A late meeting leaves the prior-month contract as a blend. Step back once more.
-    late = [item for item in meetings if item["year"] == year and item["month"] == month and item["day"] >= 20]
-    if late:
-        month -= 1
-        if month == 0:
-            month = 12
-            year -= 1
-    return year, month
+def month_had_meeting(meetings: list[dict], year: int, month: int) -> bool:
+    return any(item["year"] == year and item["month"] == month for item in meetings)
 
 
 def vote_policy(cut, hike, two_year_bp, rules) -> int | None:
@@ -291,14 +312,14 @@ def nearest_vote(votes: dict) -> str:
     zeros = [name for name in order if votes.get(name) == 0]
     name = zeros[0] if zeros else next((item for item in order if votes.get(item) is not None), "policy")
     labels = {
-        "policy": "policy vote crossing a cut, hike, or 25bp two-year threshold",
-        "liquidity": "net liquidity crossing +/-1% over 13 weeks",
-        "credit": "high-yield spread crossing -25bp or +50bp over 20 days",
-        "real": "10y real yield crossing +/-25bp over 20 days",
-        "dollar": "dollar index crossing +/-2% over 20 days",
-        "breadth": "Nasdaq-100 breadth crossing 60% or 40%",
+        "policy": "Fed hike or cut odds at 60%, or the 2-year yield moving 25bp over 20 days",
+        "liquidity": "Net liquidity moving 1% over 13 weeks",
+        "credit": "High-yield spread down 25bp or more, or up 50bp or more, over 20 days",
+        "real": "10-year real yield moving 25bp over 20 days",
+        "dollar": "Dollar index moving 2% over 20 days",
+        "breadth": "Nasdaq-100 breadth at 60% or 40%",
     }
-    return f"{name} crossing its threshold: {labels[name]}."
+    return labels[name] + "."
 
 
 def tudor(inputs: dict, rules: dict, book_breaches: int | None, use_book: bool) -> dict:
@@ -420,6 +441,25 @@ def completed_us(bars, session_closed_today: bool):
     return trim_partial_cash(bars, today, session_closed_today)
 
 
+def completed_before(bars, session: date, crypto: bool = False):
+    """Last finished session on or before the US close date.
+
+    Crypto daily closes are UTC days. A UTC day is finished only after that
+    day has ended. Other markets drop any bar dated after the US close, and
+    drop the US-close bar itself when that session is still open.
+    """
+    kept = [(day, value) for day, value in bars if day <= session]
+    if not kept:
+        return []
+    last_day = kept[-1][0]
+    if crypto:
+        if datetime.now(timezone.utc).date() <= last_day:
+            kept = kept[:-1]
+    elif last_day == datetime.now(NY).date() and not ny_session_closed(datetime.now(NY)):
+        kept = kept[:-1]
+    return kept
+
+
 def read_previous() -> dict:
     if not OUTPUT.exists():
         return {}
@@ -443,13 +483,15 @@ def keep(previous: dict, key: str, fresh: dict | None, error: str | None) -> dic
     return {"stale": True, "error": error, "missing": True}
 
 
-def build_fed(opener, crumb, meetings, session, cfg, bars_cache) -> dict:
+def build_fed(opener, crumb, meetings, session, cfg, bars_cache, dff_bars) -> dict:
     meeting = next_meeting(meetings, session)
     if meeting is None:
         raise RuntimeError("no upcoming FOMC meeting")
-    pre_year, pre_month = prior_contract_month(meeting, meetings)
+    dff = last_on_or_before(dff_bars, session)
+    if dff is None:
+        raise RuntimeError("no FRED DFF for the pre-meeting rate")
+    pre = dff[1]
     meet_symbol = futures_symbol(meeting["year"], meeting["month"])
-    pre_symbol = futures_symbol(pre_year, pre_month)
     next_month = meeting["month"] + 1
     next_year = meeting["year"]
     if next_month == 13:
@@ -458,16 +500,15 @@ def build_fed(opener, crumb, meetings, session, cfg, bars_cache) -> dict:
     next_symbol = futures_symbol(next_year, next_month)
     prices = {}
     dates = {}
-    for symbol in (pre_symbol, meet_symbol, next_symbol):
+    for symbol in (meet_symbol, next_symbol):
         if symbol not in bars_cache:
-            bars_cache[symbol] = fetch_yahoo(opener, symbol, crumb)
+            bars_cache[symbol] = completed_before(fetch_yahoo(opener, symbol, crumb), session)
             time.sleep(0.05)
         point = last_on_or_before(bars_cache[symbol], session)
         if point is None:
             raise RuntimeError(f"no futures close for {symbol}")
         dates[symbol] = point[0].isoformat()
         prices[symbol] = point[1]
-    pre = implied_rate(prices[pre_symbol])
     post, method = post_meeting_rate(
         prices[meet_symbol],
         prices.get(next_symbol),
@@ -480,16 +521,24 @@ def build_fed(opener, crumb, meetings, session, cfg, bars_cache) -> dict:
     if post is None:
         raise RuntimeError("post-meeting rate unavailable")
     odds = meeting_odds(pre, post, cfg["fedFunds"]["stepBp"])
-    as_of = min(dates.values())
+    check = contract_check(prices[meet_symbol], pre, post, meeting["year"], meeting["month"], meeting["day"])
+    as_of = min([dff[0].isoformat(), *dates.values()])
     return {
         "meeting": meeting["date"],
         "method": method,
         "preRate": round(pre, 4),
+        "preSource": "FRED DFF",
+        "preAsOf": dff[0].isoformat(),
         "postRate": round(post, 4),
         "cut": odds["cut"],
         "hold": odds["hold"],
         "hike": odds["hike"],
+        "cut25": odds["cut25"],
+        "cut50": odds["cut50"],
+        "hike25": odds["hike25"],
+        "hike50": odds["hike50"],
         "moveBp": odds["moveBp"],
+        "check": check,
         "contracts": {symbol: round(prices[symbol], 4) for symbol in prices},
         "asOf": as_of,
         "label": cfg["fedFunds"]["label"],
@@ -692,9 +741,14 @@ def build() -> dict:
 
     bars_cache = {"SPY": spy}
     fed = None
-    if meetings:
+    dff = []
+    try:
+        dff = fetch_fred(opener, "DFF")
+    except Exception as exc:  # noqa: BLE001
+        errors["DFF"] = str(exc)
+    if meetings and dff:
         try:
-            fed = build_fed(opener, crumb, meetings, session, cfg, bars_cache)
+            fed = build_fed(opener, crumb, meetings, session, cfg, bars_cache, dff)
         except Exception as exc:  # noqa: BLE001
             errors["fed"] = str(exc)
     else:
@@ -718,7 +772,7 @@ def build() -> dict:
     real = fred_bars("DFII10")
     hy = fred_bars("BAMLH0A0HYM2")
     try:
-        dxy = fetch_yahoo(opener, "DX-Y.NYB", crumb)
+        dxy = completed_before(fetch_yahoo(opener, "DX-Y.NYB", crumb), session)
     except Exception as exc:  # noqa: BLE001
         errors["dxy"] = str(exc)
         dxy = []
@@ -740,9 +794,13 @@ def build() -> dict:
                 bars = fetch_yahoo(opener, spec["symbol"], crumb)
                 if spec["id"] in {"SPX", "NDX", "SOX"}:
                     bars = completed_us(bars, closed)
+                bars = completed_before(bars, session, crypto=spec["id"] in {"BTC", "ETH"})
                 time.sleep(0.04)
             trend_bars[spec["id"]] = bars
-            row = trend_row(bars, session if spec["id"] not in {"BTC", "ETH", "GOLD", "WTI", "DXY"} else bars[-1][0], spec["kind"], lookback)
+            row = trend_row(bars, session, spec["kind"], lookback)
+            if spec["id"] in {"BTC", "ETH"}:
+                row = row or {}
+                row["closeNote"] = "Daily close is the finished UTC day."
             if row is None:
                 raise RuntimeError("no close")
             row.update({"id": spec["id"], "name": spec["name"], "kind": spec["kind"]})
@@ -788,7 +846,7 @@ def build() -> dict:
             if point[1] < holding["exit"]:
                 state = "BREACHED"
             elif distance <= cfg["display"]["bookAmberPct"]:
-                state = "CLOSE"
+                state = "NEAR EXIT"
             else:
                 state = "OK"
             book_rows.append({
@@ -904,18 +962,29 @@ def build() -> dict:
     if two_pt and ten_pt:
         spread = round((ten_pt[1] - two_pt[1]) * 100.0, 1)
 
+    def bp_change(bars, sessions):
+        raw = change_over(bars, session, sessions)
+        return None if raw is None else round(raw * 100.0, 1)
+
+    def pct_sessions(bars, sessions):
+        raw = pct_change(bars, session, sessions)
+        return None if raw is None else round(raw, 2)
+
     regime = {
         "colour": banner_colour(druck.get("lean")),
         "lean": druck.get("lean"),
+        "score": druck.get("total"),
         "fed": fed,
-        "twoYear": None if not two_pt else {"value": two_pt[1], "asOf": two_pt[0].isoformat(), "change20dBp": None if two_bp is None else round(two_bp, 1), "vote": votes["policy"]},
-        "tenYear": None if not ten_pt else {"value": ten_pt[1], "asOf": ten_pt[0].isoformat()},
+        "twoYear": None if not two_pt else {"value": two_pt[1], "asOf": two_pt[0].isoformat(), "d1Bp": bp_change(two, 1), "w1Bp": bp_change(two, 5), "change20dBp": None if two_bp is None else round(two_bp, 1), "vote": votes["policy"]},
+        "tenYear": None if not ten_pt else {"value": ten_pt[1], "asOf": ten_pt[0].isoformat(), "d1Bp": bp_change(ten, 1), "w1Bp": bp_change(ten, 5), "change20dBp": bp_change(ten, lookback)},
         "spreadBp": spread,
-        "real": None if not real_pt else {"value": real_pt[1], "asOf": real_pt[0].isoformat(), "change20dBp": None if real_bp is None else round(real_bp, 1), "vote": votes["real"]},
-        "dollar": None if not dxy_pt else {"value": clean(dxy_pt[1], 3), "asOf": dxy_pt[0].isoformat(), "change20dPct": None if dxy_pct is None else round(dxy_pct, 2), "vote": votes["dollar"]},
+        "spreadChanges": None if spread is None else {"d1Bp": None, "w1Bp": None},
+        "real": None if not real_pt else {"value": real_pt[1], "asOf": real_pt[0].isoformat(), "d1Bp": bp_change(real, 1), "w1Bp": bp_change(real, 5), "change20dBp": None if real_bp is None else round(real_bp, 1), "vote": votes["real"]},
+        "dollar": None if not dxy_pt else {"value": clean(dxy_pt[1], 3), "asOf": dxy_pt[0].isoformat(), "d1Pct": pct_sessions(dxy, 1), "w1Pct": pct_sessions(dxy, 5), "change20dPct": None if dxy_pct is None else round(dxy_pct, 2), "vote": votes["dollar"]},
         "liquidity": liquidity,
-        "hy": None if not hy_pt else {"value": hy_pt[1], "asOf": hy_pt[0].isoformat(), "change20dBp": None if hy_bp is None else round(hy_bp, 1), "vote": votes["credit"]},
+        "hy": None if not hy_pt else {"value": hy_pt[1], "asOf": hy_pt[0].isoformat(), "d1Bp": bp_change(hy, 1), "w1Bp": bp_change(hy, 5), "change20dBp": None if hy_bp is None else round(hy_bp, 1), "vote": votes["credit"]},
         "breadthPct": breadth_pct,
+        "breadthAsOf": session.isoformat(),
         "votes": votes,
     }
 
@@ -942,7 +1011,8 @@ def build() -> dict:
                 "short": short,
                 "failed": failed,
                 "pct": breadth_pct,
-                "asOf": ndx_list.get("asOf"),
+                "asOf": session.isoformat(),
+                "listAsOf": ndx_list.get("asOf"),
                 "source": ndx_list.get("source"),
                 "fallback": ndx_list.get("fallback"),
             },
@@ -988,6 +1058,17 @@ def self_test() -> None:
     assert odds["hold"] == 100
     odds = meeting_odds(4.00, 4.125, 25)
     assert odds["hike"] == 50 and odds["hold"] == 50
+    # December 2026 hike left DFF at 4.14. February futures imply about 4.345.
+    odds = meeting_odds(4.14, 4.345, 25)
+    assert odds["moveBp"] == 20.5
+    assert odds["hike"] == 82 and odds["hold"] == 18 and odds["cut"] == 0
+    assert odds["hike25"] == 82 and odds["hike50"] == 0
+    wide = meeting_odds(4.00, 4.30, 25)
+    assert wide["moveBp"] == 30
+    assert wide["hike25"] == 80 and wide["hike50"] == 20 and wide["hold"] == 0
+    check = contract_check(95.835, 4.14, 4.345, 2027, 1, 27)
+    assert check["mismatch"] is False
+    assert month_had_meeting([{"year": 2026, "month": 12, "day": 9}], 2026, 12)
     # January 2027 has 31 days. A meeting on the 14th is day-weighted.
     post, method = post_meeting_rate(95.90, 95.80, 4.00, 2027, 1, 14, 20)
     assert method == "day-weighted" and post is not None
@@ -1038,10 +1119,31 @@ def self_test() -> None:
     split = disagreement(["BULLISH", "NEUTRAL", "DEFENSIVE"])
     assert split["split"] and "Split" in split["text"]
 
-    same = {"session": "2026-12-28", "changes": {"items": ["kept"]}}
-    assert build_changes({"session": "2026-12-28"}, same, cfg)["items"] == ["kept"]
+    prior = {
+        "session": "2026-12-24",
+        "committee": {"druckenmiller": {"lean": "NEUTRAL"}, "tudor": {"lean": "NEUTRAL"}, "ackman": {"lean": "NEUTRAL"}},
+        "regime": {"colour": "amber"},
+        "trend": {"rows": []},
+        "book": {"holdings": [], "triggers": []},
+    }
+    current = {
+        "session": "2026-12-28",
+        "committee": {"druckenmiller": {"lean": "DEFENSIVE"}, "tudor": {"lean": "NEUTRAL"}, "ackman": {"lean": "NEUTRAL"}},
+        "regime": {"colour": "red"},
+        "trend": {"rows": []},
+        "book": {"holdings": [], "triggers": []},
+    }
+    first_diff = build_changes(current, prior, cfg)
+    assert first_diff["prior"] == "2026-12-24"
+    assert any("druckenmiller" in item for item in first_diff["items"])
+    rerun = build_changes(current, prior, cfg)
+    assert rerun["items"] == first_diff["items"]
     first = build_changes({"session": "2026-12-28"}, None, cfg)
     assert first["items"] == ["No prior session snapshot."]
+    kept = keep({"fed": {"asOf": "2026-12-24", "hike": 82}}, "fed", None, "source down")
+    assert kept["asOf"] == "2026-12-24" and kept["stale"] is True
+    finished = completed_before([(date(2026, 12, 28), 1.0), (date(2026, 12, 29), 2.0)], date(2026, 12, 28), crypto=True)
+    assert finished[-1][0] == date(2026, 12, 28)
     print("morning self-test ok")
 
 
@@ -1072,9 +1174,10 @@ def backtest() -> None:
     opener = make_opener()
     crumb: dict = {}
     meetings = parse_fomc(http_text(cfg["fomcCalendar"]))
-    spx = fetch_yahoo(opener, "^GSPC", crumb)
-    ndx = fetch_yahoo(opener, "^NDX", crumb)
-    dxy = fetch_yahoo(opener, "DX-Y.NYB", crumb)
+    spx = fetch_yahoo(opener, "^GSPC", crumb, 900)
+    ndx = fetch_yahoo(opener, "^NDX", crumb, 900)
+    dxy = fetch_yahoo(opener, "DX-Y.NYB", crumb, 900)
+    dff = fred_long(opener, "DFF")
     two = fred_long(opener, "DGS2")
     hy = fred_long(opener, "BAMLH0A0HYM2")
     real = fred_long(opener, "DFII10")
@@ -1085,7 +1188,7 @@ def backtest() -> None:
     member_bars = {}
     for ticker in ndx_list:
         try:
-            member_bars[ticker] = fetch_yahoo(opener, ticker.replace(".", "-"), crumb)
+            member_bars[ticker] = fetch_yahoo(opener, ticker.replace(".", "-"), crumb, 900)
         except Exception as exc:  # noqa: BLE001
             print(f"backtest skip {ticker}: {exc}", file=sys.stderr)
         time.sleep(0.03)
@@ -1094,7 +1197,7 @@ def backtest() -> None:
     def fut(symbol):
         if symbol not in futures:
             try:
-                futures[symbol] = fetch_yahoo(opener, symbol, crumb)
+                futures[symbol] = fetch_yahoo(opener, symbol, crumb, 900)
             except Exception:
                 futures[symbol] = []
         return futures[symbol]
@@ -1102,6 +1205,10 @@ def backtest() -> None:
     sessions = [day for day, _ in spx if day >= date(2025, 12, 29) and day <= spx[-1][0]]
     counts = {name: {"BULLISH": 0, "NEUTRAL": 0, "DEFENSIVE": 0, "NONE": 0, "flips": 0} for name in ("druckenmiller", "tudor", "ackman")}
     prev = {name: None for name in counts}
+    vote_counts = {name: {"1": 0, "0": 0, "-1": 0, "missing": 0} for name in ("policy", "liquidity", "credit", "real", "dollar", "breadth")}
+    score_counts: dict[str, int] = {}
+    hy_values = []
+    stress_counts = {0: 0, 1: 0, 2: 0, 3: 0, 4: 0}
     fed_missing = 0
     for session in sessions:
         look = cfg["slopeSessions"]
@@ -1129,16 +1236,15 @@ def backtest() -> None:
         breadth = None if not eligible else above / eligible * 100
         fed_cut = fed_hike = None
         meeting = next_meeting(meetings, session)
-        if meeting:
-            pre_y, pre_m = prior_contract_month(meeting, meetings)
-            pre_pt = last_on_or_before(fut(futures_symbol(pre_y, pre_m)), session)
+        dff_pt = last_on_or_before(dff, session)
+        if meeting and dff_pt:
             meet_pt = last_on_or_before(fut(futures_symbol(meeting["year"], meeting["month"])), session)
             nxt_m = meeting["month"] + 1
             nxt_y = meeting["year"] + (1 if nxt_m == 13 else 0)
             nxt_m = 1 if nxt_m == 13 else nxt_m
             nxt_pt = last_on_or_before(fut(futures_symbol(nxt_y, nxt_m)), session)
-            if pre_pt and meet_pt:
-                pre = implied_rate(pre_pt[1])
+            if meet_pt:
+                pre = dff_pt[1]
                 post, _method = post_meeting_rate(meet_pt[1], None if not nxt_pt else nxt_pt[1], pre, meeting["year"], meeting["month"], meeting["day"], cfg["fedFunds"]["lateMeetingDay"])
                 if post is not None:
                     odds = meeting_odds(pre, post, cfg["fedFunds"]["stepBp"])
@@ -1153,7 +1259,21 @@ def backtest() -> None:
             "dollar": vote_dollar(dxy_pct, rules),
             "breadth": vote_breadth(breadth, rules),
         }
-        druck = druckenmiller(votes, rules)["lean"]
+        for name, vote in votes.items():
+            vote_counts[name]["missing" if vote is None else str(vote)] += 1
+        druck_read = druckenmiller(votes, rules)
+        if druck_read.get("total") is not None:
+            score_counts[str(druck_read["total"])] = score_counts.get(str(druck_read["total"]), 0) + 1
+        druck = druck_read["lean"]
+        if hy_pt:
+            hy_values.append(hy_pt[1])
+        stress_n = sum(1 for flag in (
+            None if fed_hike is None else fed_hike >= rules["policyHikeOdds"],
+            None if real_bp is None else real_bp >= rules["realYieldBp"],
+            None if breadth is None else breadth <= rules["breadthLow"],
+            None if not trend_row(spx, session, "price", look) or trend_row(spx, session, "price", look).get("sma200") is None else trend_row(spx, session, "price", look)["last"] < trend_row(spx, session, "price", look)["sma200"],
+        ) if flag)
+        stress_counts[stress_n] = stress_counts.get(stress_n, 0) + 1
         spx_row = trend_row(spx, session, "price", look)
         ndx_row = trend_row(ndx, session, "price", look)
         tud = tudor({"spx": spx_row, "ndx": ndx_row}, rules, None, False)["lean"]
@@ -1173,7 +1293,17 @@ def backtest() -> None:
             if prev[name] is not None and prev[name] != key:
                 counts[name]["flips"] += 1
             prev[name] = key
-    print(json.dumps({"sessions": len(sessions), "fedMissing": fed_missing, "counts": counts}, indent=2))
+    hy_values.sort()
+    mid = hy_values[len(hy_values) // 2] if hy_values else None
+    print(json.dumps({
+        "sessions": len(sessions),
+        "fedMissing": fed_missing,
+        "counts": counts,
+        "votes": vote_counts,
+        "scores": score_counts,
+        "hy": None if not hy_values else {"min": hy_values[0], "median": mid, "max": hy_values[-1]},
+        "stressDays": stress_counts,
+    }, indent=2))
 
 
 def main() -> None:

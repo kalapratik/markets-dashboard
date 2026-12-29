@@ -290,7 +290,7 @@ td.name { width: 32%; }
   font-weight: 500;
 }
 
-.regime.neut { color: var(--amber); }
+.regime.neut, .neut { color: var(--amber); }
 
 td.smas { text-align: right; }
 
@@ -351,6 +351,7 @@ td.smas { text-align: right; }
   border-bottom-color: var(--amber);
 }
 
+#view-morning,
 #view-dram,
 #view-ncld,
 #view-soxx,
@@ -576,6 +577,36 @@ footer .miss {
   .asof { text-align: left; }
   #grid { grid-template-columns: 1fr; }
 }
+
+.morning-meta, .morning-note, .committee-line {
+  padding: 4px 8px;
+  color: var(--muted);
+}
+
+.committee-line { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: baseline; }
+
+#view-morning table { min-width: 0; width: 100%; }
+#view-morning td.name, #view-morning th:first-child { text-align: left; }
+
+.regime-banner { border-left: 3px solid var(--line); }
+.regime-banner.green { border-left-color: var(--up); }
+.regime-banner.amber { border-left-color: var(--amber); }
+.regime-banner.red { border-left-color: var(--down); }
+.regime-banner.grey { border-left-color: var(--faint); }
+
+@media (max-width: 640px) {
+  #view-morning td.date, #view-morning th.date,
+  #view-morning td.hide-sm, #view-morning th.hide-sm { display: none; }
+  #view-morning td, #view-morning th { white-space: normal; }
+  #view-morning .trigger-table td:nth-child(2),
+  #view-morning .trigger-table th:nth-child(2) { display: none; }
+}
+
+#view-morning h2.neut { color: var(--amber); }
+#view-morning h2.up { color: var(--up); }
+#view-morning h2.down { color: var(--down); }
+
+#view-morning h2 .regime { margin-left: 10px; }
 
 @media (max-width: 640px) {
   #tabs a {

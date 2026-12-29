@@ -232,8 +232,8 @@ def yahoo_crumb(opener) -> str:
     return read_crumb()
 
 
-def fetch_yahoo(opener, symbol: str, crumb_box: dict) -> list:
-    start = int(time.time()) - 500 * 86400
+def fetch_yahoo(opener, symbol: str, crumb_box: dict, lookback_days: int = 500) -> list:
+    start = int(time.time()) - lookback_days * 86400
     end = int(time.time()) + 86400
     quoted = urllib.parse.quote(symbol, safe="")
     hosts = ("query1.finance.yahoo.com", "query2.finance.yahoo.com")

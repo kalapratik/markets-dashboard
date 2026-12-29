@@ -1,0 +1,92 @@
+{
+  "_comment": "Morning tab. Proposed committee cut-offs, not yet approved. Display thresholds marked chosenBy=agent are not used by the committee leans.",
+  "fomcCalendar": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
+  "ndxSource": "https://en.wikipedia.org/wiki/List_of_NASDAQ-100_companies",
+  "ndxFallback": "ndx100.json",
+  "slopeSessions": 20,
+  "staleDailyDays": 5,
+  "staleWeeklyDays": 10,
+  "fedFunds": {
+    "lateMeetingDay": 20,
+    "stepBp": 25,
+    "label": "Our estimate from fed funds futures, not CME FedWatch"
+  },
+  "liquidity": {
+    "walcl": "WALCL",
+    "tga": "WDTGAL",
+    "rrp": "RRPONTSYD",
+    "walclUnit": "millions",
+    "tgaUnit": "millions",
+    "rrpUnit": "billions",
+    "changeWeeks": 4,
+    "voteWeeks": 13
+  },
+  "display": {
+    "chosenBy": "agent",
+    "bookAmberPct": 3,
+    "largeMovePct": 2,
+    "largeMoveBp": 10
+  },
+  "rules": {
+    "policyCutOdds": 60,
+    "policyHikeOdds": 60,
+    "twoYearBp": 25,
+    "liquidityPct": 1,
+    "hyEaseBp": 25,
+    "hyWidenBp": 50,
+    "realYieldBp": 25,
+    "dollarPct": 2,
+    "breadthHigh": 60,
+    "breadthLow": 40,
+    "druckenmillerBull": 2,
+    "druckenmillerBear": -2,
+    "druckenmillerMinVotes": 4,
+    "tudorBorderPct": 1,
+    "tudorBookBreaches": 3,
+    "ackmanCheapHy": 3.5,
+    "ackmanWideHy": 5,
+    "ackmanStressCount": 2,
+    "ackmanExitCount": 2,
+    "ackmanBullMaxExits": 1,
+    "ackmanMinPrices": 4,
+    "ackmanMinStressInputs": 3
+  },
+  "trend": [
+    { "id": "SPX", "name": "S&P 500", "symbol": "^GSPC", "kind": "price" },
+    { "id": "NDX", "name": "Nasdaq-100", "symbol": "^NDX", "kind": "price" },
+    { "id": "SOX", "name": "SOX", "symbol": "^SOX", "kind": "price" },
+    { "id": "BTC", "name": "Bitcoin", "symbol": "BTC-USD", "kind": "price" },
+    { "id": "ETH", "name": "Ether", "symbol": "ETH-USD", "kind": "price" },
+    { "id": "GOLD", "name": "Gold", "symbol": "GC=F", "kind": "price" },
+    { "id": "WTI", "name": "WTI", "symbol": "CL=F", "kind": "price" },
+    { "id": "US10Y", "name": "US 10Y", "symbol": null, "kind": "yield" },
+    { "id": "DXY", "name": "Dollar index", "symbol": "DX-Y.NYB", "kind": "price" }
+  ],
+  "book": {
+    "note": "Exits and triggers are prompts to review, not orders.",
+    "holdings": [
+      { "ticker": "MSFT", "weight": 9, "exit": 422.28 },
+      { "ticker": "META", "weight": 8, "exit": 665.75 },
+      { "ticker": "AAPL", "weight": 6, "exit": 331.90 },
+      { "ticker": "ADP", "weight": 6, "exit": 305.13 },
+      { "ticker": "GILD", "weight": 5, "exit": 154.43 },
+      { "ticker": "REGN", "weight": 8, "exit": 1010.46 },
+      { "ticker": "CSCO", "weight": 8, "exit": 116.08 },
+      { "ticker": "ABNB", "weight": 7, "exit": 172.15 },
+      { "ticker": "AMGN", "weight": 6, "exit": 460.91 },
+      { "ticker": "PANW", "weight": 4, "exit": 455.14 },
+      { "ticker": "AVGO", "weight": 10, "exit": 369.09 },
+      { "ticker": "AMZN", "weight": 8, "exit": 259.30 },
+      { "ticker": "TXN", "weight": 7, "exit": 277.36 },
+      { "ticker": "PLTR", "weight": 4, "exit": 186.97 },
+      { "ticker": "SHOP", "weight": 4, "exit": 169.52 }
+    ],
+    "triggers": [
+      { "id": "sox-smh", "label": "SOX > 10211 and SMH > 477", "legs": [{ "symbol": "^SOX", "op": ">", "level": 10211 }, { "symbol": "SMH", "op": ">", "level": 477 }] },
+      { "id": "nvda", "label": "NVDA > 151", "legs": [{ "symbol": "NVDA", "op": ">", "level": 151 }] },
+      { "id": "nbis", "label": "NBIS > 116.93", "legs": [{ "symbol": "NBIS", "op": ">", "level": 116.93 }] },
+      { "id": "nvda-amd", "label": "NVDA/AMD > 0.310", "ratio": ["NVDA", "AMD"], "op": ">", "level": 0.310, "stop": 0.265 }
+    ]
+  },
+  "ackmanHoldings": ["MSFT", "META", "AAPL", "ADP", "GILD"]
+}

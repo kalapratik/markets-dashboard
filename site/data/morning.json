@@ -1,7 +1,7 @@
 {
   "session": "2026-12-28",
-  "generatedAt": "2026-12-29T02:09:12Z",
-  "generatedAtSydney": "29 Dec 2026 13:09 AEDT",
+  "generatedAt": "2026-12-29T02:14:41Z",
+  "generatedAtSydney": "29 Dec 2026 13:14 AEDT",
   "slopeSessions": 20,
   "regime": {
     "colour": "amber",
@@ -471,19 +471,23 @@
         "real": 0,
         "dollar": -1,
         "breadth": 0
-      }
+      },
+      "rawLean": "NEUTRAL",
+      "upgradePending": false
     },
     "tudor": {
       "lean": "NEUTRAL",
       "text": "Both indices above rising 200-days, or both below.",
       "borderline": true,
       "missing": null,
-      "aboveRising200": []
+      "aboveRising200": [],
+      "rawLean": "NEUTRAL",
+      "upgradePending": false
     },
     "ackman": {
       "lean": "NEUTRAL",
       "text": "Hold.",
-      "change": "Spreads below 3% with two stress signals, or above 5%.",
+      "change": "Spreads below 3.50% with two stress signals, or above 5%.",
       "note": "Limited read: no valuation data yet",
       "below": [],
       "stress": [

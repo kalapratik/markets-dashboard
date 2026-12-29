@@ -36,7 +36,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add site/data/markets.json site/data/dram.json site/data/ncld.json site/data/soxx.json site/data/flows.json site/data/morning.json
+          git add site/data/markets.json site/data/dram.json site/data/ncld.json site/data/soxx.json site/data/flows.json site/data/morning.json site/data/morning_history.jsonl
           if git diff --staged --quiet; then
             echo "No change in snapshot"
           else

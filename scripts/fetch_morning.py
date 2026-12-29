@@ -37,6 +37,9 @@ from fetch_markets import (  # noqa: E402
 
 CONFIG = ROOT / "morning_config.json"
 OUTPUT = ROOT / "site" / "data" / "morning.json"
+HISTORY = ROOT / "site" / "data" / "morning_history.jsonl"
+LEAN_RANK = {"DEFENSIVE": 0, "NEUTRAL": 1, "BULLISH": 2}
+PENDING_UPGRADE = "upgrade pending, needs one more close"
 SYDNEY = ZoneInfo("Australia/Sydney")
 MONTH_CODE = "FGHJKMNQUVXZ"
 UA = "Mozilla/5.0 (compatible; markets-dashboard/1.0; +https://github.com/kalapratik/markets-dashboard)"
@@ -393,8 +396,114 @@ def ackman(inputs: dict, rules: dict, use_book: bool) -> dict:
         change = "Spreads back below 5%, or a second holding below its exit."
     else:
         lean, text = "NEUTRAL", "Hold."
-        change = "Spreads below 3% with two stress signals, or above 5%."
+        change = "Spreads below 3.50% with two stress signals, or above 5%."
     return {"lean": lean, "text": text, "change": change, "note": "Limited read: no valuation data yet", "below": below, "stress": stress_flags}
+
+
+def slower_upgrade(displayed, previous_raw, raw):
+    """Hold a more bullish lean until two session closes in a row meet it.
+
+    Downgrades are immediate. A missing previous raw lean is a no-read or no
+    history, so this session shows its own raw lean. When both closes are above
+    the displayed lean, the shown lean is the less bullish of those two closes.
+    """
+    if raw is None:
+        return None, False
+    if displayed is None or previous_raw is None:
+        return raw, False
+    if LEAN_RANK[raw] <= LEAN_RANK[displayed]:
+        return raw, False
+    if LEAN_RANK[previous_raw] > LEAN_RANK[displayed]:
+        shown = previous_raw if LEAN_RANK[previous_raw] <= LEAN_RANK[raw] else raw
+        return shown, False
+    return displayed, True
+
+
+def prior_history_row(rows: list, session: str):
+    prior = None
+    for row in rows:
+        if row.get("session") and row["session"] < session:
+            prior = row
+    return prior
+
+
+def apply_slow_upgrade(read: dict, prior: dict | None, key: str) -> dict:
+    raw = read.get("lean")
+    displayed = None if not prior else (prior.get("shown") or {}).get(key)
+    previous_raw = None if not prior else (prior.get("raw") or {}).get(key)
+    shown, pending = slower_upgrade(displayed, previous_raw, raw)
+    updated = dict(read)
+    updated["rawLean"] = raw
+    updated["lean"] = shown
+    updated["upgradePending"] = pending
+    if pending:
+        updated["pendingText"] = PENDING_UPGRADE
+    return updated
+
+
+def read_history(path: Path = HISTORY) -> list:
+    if not path.exists():
+        return []
+    rows = []
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if line:
+            rows.append(json.loads(line))
+    return rows
+
+
+def upsert_history(row: dict, path: Path = HISTORY) -> None:
+    rows = [item for item in read_history(path) if item.get("session") != row.get("session")]
+    rows.append(row)
+    rows.sort(key=lambda item: item.get("session") or "")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text("".join(json.dumps(item, sort_keys=True) + "\n" for item in rows))
+    tmp.replace(path)
+
+
+def history_row(payload: dict) -> dict:
+    regime = payload.get("regime") or {}
+    fed = regime.get("fed") or {}
+    committee = payload.get("committee") or {}
+    druck = committee.get("druckenmiller") or {}
+    tudor_read = committee.get("tudor") or {}
+    ack = committee.get("ackman") or {}
+    return {
+        "session": payload.get("session"),
+        "fed": {
+            "meeting": fed.get("meeting"),
+            "asOf": fed.get("asOf"),
+            "preRate": fed.get("preRate"),
+            "postRate": fed.get("postRate"),
+            "cut": fed.get("cut"),
+            "hold": fed.get("hold"),
+            "hike": fed.get("hike"),
+            "moveBp": fed.get("moveBp"),
+        },
+        "inputs": {
+            "twoYear": (regime.get("twoYear") or {}).get("value"),
+            "tenYear": (regime.get("tenYear") or {}).get("value"),
+            "spreadBp": regime.get("spreadBp"),
+            "real": (regime.get("real") or {}).get("value"),
+            "dollar": (regime.get("dollar") or {}).get("value"),
+            "liquidityMillions": (regime.get("liquidity") or {}).get("millions"),
+            "hy": (regime.get("hy") or {}).get("value"),
+            "breadthPct": regime.get("breadthPct"),
+            "votes": regime.get("votes"),
+            "score": regime.get("score"),
+        },
+        "raw": {
+            "druckenmiller": druck.get("rawLean", druck.get("lean")),
+            "tudor": tudor_read.get("rawLean", tudor_read.get("lean")),
+            "ackman": ack.get("lean"),
+        },
+        "shown": {
+            "druckenmiller": druck.get("lean"),
+            "tudor": tudor_read.get("lean"),
+            "ackman": ack.get("lean"),
+        },
+    }
 
 
 def disagreement(leans: list) -> dict:
@@ -977,6 +1086,10 @@ def build() -> dict:
         "spxBelow": None if not trend_input("SPX") or trend_input("SPX").get("sma200") is None else trend_input("SPX")["last"] < trend_input("SPX")["sma200"],
     }, rules, True)
 
+    prior_row = prior_history_row(read_history(), session.isoformat())
+    druck = apply_slow_upgrade(druck, prior_row, "druckenmiller")
+    tudor_read = apply_slow_upgrade(tudor_read, prior_row, "tudor")
+
     spread = None
     if two_pt and ten_pt:
         spread = round((ten_pt[1] - two_pt[1]) * 100.0, 1)
@@ -1098,6 +1211,10 @@ def self_test() -> None:
 
     votes = {"policy": 1, "liquidity": 1, "credit": 1, "real": 0, "dollar": 0, "breadth": 1}
     assert druckenmiller(votes, rules)["lean"] == "BULLISH"
+    votes = {"policy": 1, "liquidity": 1, "credit": 0, "real": 0, "dollar": 0, "breadth": 0}
+    assert druckenmiller(votes, rules)["lean"] == "BULLISH"
+    votes = {"policy": -1, "liquidity": -1, "credit": 0, "real": 0, "dollar": 0, "breadth": 0}
+    assert druckenmiller(votes, rules)["lean"] == "DEFENSIVE"
     votes = {"policy": -1, "liquidity": -1, "credit": -1, "real": 0, "dollar": 0, "breadth": 0}
     assert druckenmiller(votes, rules)["lean"] == "DEFENSIVE"
     votes = {"policy": -1, "liquidity": 0, "credit": -1, "real": 0, "dollar": 0, "breadth": -1}
@@ -1131,6 +1248,11 @@ def self_test() -> None:
     assert ackman(base, rules, True)["lean"] == "BULLISH"
     tight = dict(base, hy=2.8, hike=True, realUp=True)
     assert ackman(tight, rules, True)["lean"] == "DEFENSIVE"
+    cheap = dict(base, hy=3.4, hike=True, realUp=True)
+    assert ackman(cheap, rules, True)["lean"] == "DEFENSIVE"
+    mid = dict(base, hy=3.6, hike=True, realUp=True)
+    assert ackman(mid, rules, True)["lean"] == "NEUTRAL"
+    assert ackman(mid, rules, True)["change"] == "Spreads below 3.50% with two stress signals, or above 5%."
     broken = dict(base, hy=4.0, prices={"MSFT": 8, "META": 8, "AAPL": 10, "ADP": 10, "GILD": 10})
     assert ackman(broken, rules, True)["lean"] == "DEFENSIVE"
     assert ackman(broken, rules, False)["lean"] == "NEUTRAL"
@@ -1163,15 +1285,40 @@ def self_test() -> None:
     assert kept["asOf"] == "2026-12-24" and kept["stale"] is True
     finished = completed_before([(date(2026, 12, 28), 1.0), (date(2026, 12, 29), 2.0)], date(2026, 12, 28), crypto=True)
     assert finished[-1][0] == date(2026, 12, 28)
+
+    assert slower_upgrade(None, None, "BULLISH") == ("BULLISH", False)
+    assert slower_upgrade("DEFENSIVE", "DEFENSIVE", "BULLISH") == ("DEFENSIVE", True)
+    assert slower_upgrade("DEFENSIVE", "BULLISH", "BULLISH") == ("BULLISH", False)
+    assert slower_upgrade("DEFENSIVE", "BULLISH", "NEUTRAL") == ("NEUTRAL", False)
+    assert slower_upgrade("DEFENSIVE", "NEUTRAL", "BULLISH") == ("NEUTRAL", False)
+    assert slower_upgrade("NEUTRAL", "NEUTRAL", "BULLISH") == ("NEUTRAL", True)
+    assert slower_upgrade("NEUTRAL", "BULLISH", "BULLISH") == ("BULLISH", False)
+    assert slower_upgrade("BULLISH", "BULLISH", "DEFENSIVE") == ("DEFENSIVE", False)
+    assert slower_upgrade("DEFENSIVE", None, "BULLISH") == ("BULLISH", False)
+    assert slower_upgrade("NEUTRAL", "BULLISH", None) == (None, False)
+
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "morning_history.jsonl"
+        upsert_history({"session": "2026-12-24", "raw": {"druckenmiller": "DEFENSIVE"}, "shown": {"druckenmiller": "DEFENSIVE"}}, path)
+        upsert_history({"session": "2026-12-28", "raw": {"druckenmiller": "BULLISH"}, "shown": {"druckenmiller": "DEFENSIVE"}}, path)
+        upsert_history({"session": "2026-12-28", "raw": {"druckenmiller": "BULLISH"}, "shown": {"druckenmiller": "DEFENSIVE"}, "rerun": True}, path)
+        rows = read_history(path)
+        assert [row["session"] for row in rows] == ["2026-12-24", "2026-12-28"]
+        assert rows[-1]["rerun"] is True
+        prior = prior_history_row(rows, "2026-12-28")
+        assert prior["session"] == "2026-12-24"
+        shown, pending = slower_upgrade(prior["shown"]["druckenmiller"], prior["raw"]["druckenmiller"], "BULLISH")
+        assert shown == "DEFENSIVE" and pending is True
     print("morning self-test ok")
 
 
-def fred_long(opener, series: str) -> list:
+def fred_long(opener, series: str, start: str = "1990-01-01") -> list:
     import csv
     import io
     from fetch_markets import http_bytes
 
-    url = f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series}&cosd=2024-06-01"
+    url = f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series}&cosd={start}"
     text = http_bytes(opener, url, timeout=40, attempts=2).decode("utf-8-sig")
     bars = []
     for row in csv.DictReader(io.StringIO(text)):
@@ -1182,20 +1329,52 @@ def fred_long(opener, series: str) -> list:
     return bars
 
 
+def empty_counts():
+    return {name: {"BULLISH": 0, "NEUTRAL": 0, "DEFENSIVE": 0, "NONE": 0, "flips": 0} for name in ("druckenmiller", "tudor", "ackman")}
+
+
+def add_lean(counts, prev, name, lean):
+    key = lean or "NONE"
+    counts[name][key] += 1
+    if prev[name] is not None and prev[name] != key:
+        counts[name]["flips"] += 1
+    prev[name] = key
+
+
+def year_return(bars, year: int):
+    in_year = [(day, value) for day, value in bars if day.year == year]
+    prior = [(day, value) for day, value in bars if day.year < year]
+    if not in_year or not prior or not prior[-1][1]:
+        return None
+    return round((in_year[-1][1] / prior[-1][1] - 1.0) * 100.0, 2)
+
+
+def series_span(bars):
+    if not bars:
+        return None
+    return {"start": bars[0][0].isoformat(), "end": bars[-1][0].isoformat(), "n": len(bars)}
+
+
 def backtest() -> None:
-    """Past-year lean counts. Uses only observations dated on or before each session.
+    """Lean counts for the proposed rules. Uses only observations dated on or before each session.
 
     Book exits are today's levels, so Tudor Jones and Ackman run without the book tests.
     Nasdaq-100 membership is today's list. Fed odds use futures closes available that day.
+    Druckenmiller and Tudor Jones use the slower-upgrade rule. Ackman does not.
     """
     cfg = load_config()
     rules = cfg["rules"]
+    old_rules = dict(rules)
+    old_rules["druckenmillerBull"] = 3
+    old_rules["druckenmillerBear"] = -3
+    old_rules["ackmanCheapHy"] = 3.0
     opener = make_opener()
     crumb: dict = {}
     meetings = parse_fomc(http_text(cfg["fomcCalendar"]))
-    spx = fetch_yahoo(opener, "^GSPC", crumb, 900)
-    ndx = fetch_yahoo(opener, "^NDX", crumb, 900)
-    dxy = fetch_yahoo(opener, "DX-Y.NYB", crumb, 900)
+    lookback = 16000
+    spx = fetch_yahoo(opener, "^GSPC", crumb, lookback)
+    ndx = fetch_yahoo(opener, "^NDX", crumb, lookback)
+    dxy = fetch_yahoo(opener, "DX-Y.NYB", crumb, lookback)
     dff = fred_long(opener, "DFF")
     two = fred_long(opener, "DGS2")
     hy = fred_long(opener, "BAMLH0A0HYM2")
@@ -1207,7 +1386,7 @@ def backtest() -> None:
     member_bars = {}
     for ticker in ndx_list:
         try:
-            member_bars[ticker] = fetch_yahoo(opener, ticker.replace(".", "-"), crumb, 900)
+            member_bars[ticker] = fetch_yahoo(opener, ticker.replace(".", "-"), crumb, lookback)
         except Exception as exc:  # noqa: BLE001
             print(f"backtest skip {ticker}: {exc}", file=sys.stderr)
         time.sleep(0.03)
@@ -1216,29 +1395,21 @@ def backtest() -> None:
     def fut(symbol):
         if symbol not in futures:
             try:
-                futures[symbol] = fetch_yahoo(opener, symbol, crumb, 900)
+                futures[symbol] = fetch_yahoo(opener, symbol, crumb, lookback)
             except Exception:
                 futures[symbol] = []
         return futures[symbol]
 
-    sessions = [day for day, _ in spx if day >= date(2025, 12, 29) and day <= spx[-1][0]]
-    counts = {name: {"BULLISH": 0, "NEUTRAL": 0, "DEFENSIVE": 0, "NONE": 0, "flips": 0} for name in ("druckenmiller", "tudor", "ackman")}
-    prev = {name: None for name in counts}
-    vote_counts = {name: {"1": 0, "0": 0, "-1": 0, "missing": 0} for name in ("policy", "liquidity", "credit", "real", "dollar", "breadth")}
-    score_counts: dict[str, int] = {}
-    hy_values = []
-    stress_counts = {0: 0, 1: 0, 2: 0, 3: 0, 4: 0}
-    fed_missing = 0
-    for session in sessions:
+    tga_map, rrp_map = dict(tga), dict(rrp)
+
+    def session_inputs(session):
         look = cfg["slopeSessions"]
         two_bp = None if change_over(two, session, look) is None else change_over(two, session, look) * 100
         hy_bp = None if change_over(hy, session, look) is None else change_over(hy, session, look) * 100
         real_bp = None if change_over(real, session, look) is None else change_over(real, session, look) * 100
         dxy_pct = pct_change(dxy, session, look)
         hy_pt = last_on_or_before(hy, session)
-        # liquidity 13-week change on Wednesdays available by session
         hist = []
-        tga_map, rrp_map = dict(tga), dict(rrp)
         for day, value in walcl:
             if day <= session and day.weekday() == 2 and day in tga_map and day in rrp_map:
                 hist.append(value - tga_map[day] - rrp_map[day] * 1000)
@@ -1268,60 +1439,207 @@ def backtest() -> None:
                 if post is not None:
                     odds = meeting_odds(pre, post, cfg["fedFunds"]["stepBp"])
                     fed_cut, fed_hike = odds["cut"], odds["hike"]
-        if fed_cut is None:
-            fed_missing += 1
-        votes = {
-            "policy": vote_policy(fed_cut, fed_hike, two_bp, rules),
-            "liquidity": vote_liquidity(liq, rules),
-            "credit": vote_hy(hy_bp, rules),
-            "real": vote_real(real_bp, rules),
-            "dollar": vote_dollar(dxy_pct, rules),
-            "breadth": vote_breadth(breadth, rules),
-        }
-        for name, vote in votes.items():
-            vote_counts[name]["missing" if vote is None else str(vote)] += 1
-        druck_read = druckenmiller(votes, rules)
-        if druck_read.get("total") is not None:
-            score_counts[str(druck_read["total"])] = score_counts.get(str(druck_read["total"]), 0) + 1
-        druck = druck_read["lean"]
-        if hy_pt:
-            hy_values.append(hy_pt[1])
-        stress_n = sum(1 for flag in (
-            None if fed_hike is None else fed_hike >= rules["policyHikeOdds"],
-            None if real_bp is None else real_bp >= rules["realYieldBp"],
-            None if breadth is None else breadth <= rules["breadthLow"],
-            None if not trend_row(spx, session, "price", look) or trend_row(spx, session, "price", look).get("sma200") is None else trend_row(spx, session, "price", look)["last"] < trend_row(spx, session, "price", look)["sma200"],
-        ) if flag)
-        stress_counts[stress_n] = stress_counts.get(stress_n, 0) + 1
         spx_row = trend_row(spx, session, "price", look)
         ndx_row = trend_row(ndx, session, "price", look)
-        tud = tudor({"spx": spx_row, "ndx": ndx_row}, rules, None, False)["lean"]
+        return {
+            "two_bp": two_bp,
+            "hy_bp": hy_bp,
+            "real_bp": real_bp,
+            "dxy_pct": dxy_pct,
+            "hy_pt": hy_pt,
+            "liq": liq,
+            "breadth": breadth,
+            "fed_cut": fed_cut,
+            "fed_hike": fed_hike,
+            "spx_row": spx_row,
+            "ndx_row": ndx_row,
+        }
+
+    def raw_leans(inputs, use_rules):
+        votes = {
+            "policy": vote_policy(inputs["fed_cut"], inputs["fed_hike"], inputs["two_bp"], use_rules),
+            "liquidity": vote_liquidity(inputs["liq"], use_rules),
+            "credit": vote_hy(inputs["hy_bp"], use_rules),
+            "real": vote_real(inputs["real_bp"], use_rules),
+            "dollar": vote_dollar(inputs["dxy_pct"], use_rules),
+            "breadth": vote_breadth(inputs["breadth"], use_rules),
+        }
+        druck_read = druckenmiller(votes, use_rules)
+        tud = tudor({"spx": inputs["spx_row"], "ndx": inputs["ndx_row"]}, use_rules, None, False)["lean"]
         ack = ackman({
-            "hy": None if not hy_pt else hy_pt[1],
+            "hy": None if not inputs["hy_pt"] else inputs["hy_pt"][1],
             "prices": {name: 1 for name in cfg["ackmanHoldings"]},
             "exits": {name: 0 for name in cfg["ackmanHoldings"]},
             "names": cfg["ackmanHoldings"],
-            "hike": None if fed_hike is None else fed_hike >= rules["policyHikeOdds"],
-            "realUp": None if real_bp is None else real_bp >= rules["realYieldBp"],
-            "breadthLow": None if breadth is None else breadth <= rules["breadthLow"],
-            "spxBelow": None if not spx_row or spx_row.get("sma200") is None else spx_row["last"] < spx_row["sma200"],
-        }, rules, False)["lean"]
-        for name, lean in (("druckenmiller", druck), ("tudor", tud), ("ackman", ack)):
-            key = lean or "NONE"
-            counts[name][key] += 1
-            if prev[name] is not None and prev[name] != key:
-                counts[name]["flips"] += 1
-            prev[name] = key
+            "hike": None if inputs["fed_hike"] is None else inputs["fed_hike"] >= use_rules["policyHikeOdds"],
+            "realUp": None if inputs["real_bp"] is None else inputs["real_bp"] >= use_rules["realYieldBp"],
+            "breadthLow": None if inputs["breadth"] is None else inputs["breadth"] <= use_rules["breadthLow"],
+            "spxBelow": None if not inputs["spx_row"] or inputs["spx_row"].get("sma200") is None else inputs["spx_row"]["last"] < inputs["spx_row"]["sma200"],
+        }, use_rules, False)["lean"]
+        return votes, druck_read, tud, ack
+
+    window = [day for day, _ in spx if day >= date(2025, 12, 29) and day <= spx[-1][0]]
+    old_counts = empty_counts()
+    new_counts = empty_counts()
+    old_prev = {name: None for name in old_counts}
+    new_prev = {name: None for name in new_counts}
+    shown = {"druckenmiller": None, "tudor": None}
+    prev_raw = {"druckenmiller": None, "tudor": None}
+    vote_counts = {name: {"1": 0, "0": 0, "-1": 0, "missing": 0} for name in ("policy", "liquidity", "credit", "real", "dollar", "breadth")}
+    score_counts: dict[str, int] = {}
+    hy_values = []
+    stress_counts = {0: 0, 1: 0, 2: 0, 3: 0, 4: 0}
+    fed_missing = 0
+    for session in window:
+        inputs = session_inputs(session)
+        if inputs["fed_cut"] is None:
+            fed_missing += 1
+        votes, druck_read, tud, ack = raw_leans(inputs, rules)
+        _old_votes, old_druck, old_tud, old_ack = raw_leans(inputs, old_rules)
+        for name, vote in votes.items():
+            vote_counts[name]["missing" if vote is None else str(vote)] += 1
+        if druck_read.get("total") is not None:
+            score_counts[str(druck_read["total"])] = score_counts.get(str(druck_read["total"]), 0) + 1
+        if inputs["hy_pt"]:
+            hy_values.append(inputs["hy_pt"][1])
+        stress_n = sum(1 for flag in (
+            None if inputs["fed_hike"] is None else inputs["fed_hike"] >= rules["policyHikeOdds"],
+            None if inputs["real_bp"] is None else inputs["real_bp"] >= rules["realYieldBp"],
+            None if inputs["breadth"] is None else inputs["breadth"] <= rules["breadthLow"],
+            None if not inputs["spx_row"] or inputs["spx_row"].get("sma200") is None else inputs["spx_row"]["last"] < inputs["spx_row"]["sma200"],
+        ) if flag)
+        stress_counts[stress_n] = stress_counts.get(stress_n, 0) + 1
+        shown_druck, _pending = slower_upgrade(shown["druckenmiller"], prev_raw["druckenmiller"], druck_read["lean"])
+        shown_tud, _pending = slower_upgrade(shown["tudor"], prev_raw["tudor"], tud)
+        shown["druckenmiller"] = shown_druck
+        shown["tudor"] = shown_tud
+        prev_raw["druckenmiller"] = druck_read["lean"]
+        prev_raw["tudor"] = tud
+        for name, lean in (("druckenmiller", old_druck["lean"]), ("tudor", old_tud), ("ackman", old_ack)):
+            add_lean(old_counts, old_prev, name, lean)
+        for name, lean in (("druckenmiller", shown_druck), ("tudor", shown_tud), ("ackman", ack)):
+            add_lean(new_counts, new_prev, name, lean)
+
+    # Earlier years, once, with the same proposed rules. Hysteresis carries across years.
+    hy_start = hy[0][0] if hy else None
+    earlier_end = date(2025, 12, 28)
+    earlier_sessions = [day for day, _ in spx if hy_start and day >= hy_start and day <= earlier_end]
+    # Credit needs a 20-session change, so the first usable Druckenmiller day is later than the first HY print.
+    year_counts = {}
+    year_prev = {}
+    carry = {name: None for name in ("druckenmiller", "tudor", "ackman")}
+    shown = {"druckenmiller": None, "tudor": None}
+    prev_raw = {"druckenmiller": None, "tudor": None}
+    earlier_fed_missing = 0
+    for session in earlier_sessions:
+        inputs = session_inputs(session)
+        if inputs["fed_cut"] is None:
+            earlier_fed_missing += 1
+        _votes, druck_read, tud, ack = raw_leans(inputs, rules)
+        shown_druck, _pending = slower_upgrade(shown["druckenmiller"], prev_raw["druckenmiller"], druck_read["lean"])
+        shown_tud, _pending = slower_upgrade(shown["tudor"], prev_raw["tudor"], tud)
+        shown["druckenmiller"] = shown_druck
+        shown["tudor"] = shown_tud
+        prev_raw["druckenmiller"] = druck_read["lean"]
+        prev_raw["tudor"] = tud
+        year = str(session.year)
+        if year not in year_counts:
+            year_counts[year] = empty_counts()
+            year_prev[year] = dict(carry)
+        for name, lean in (("druckenmiller", shown_druck), ("tudor", shown_tud), ("ackman", ack)):
+            add_lean(year_counts[year], year_prev[year], name, lean)
+        carry = dict(year_prev[year])
+
+    # Tudor Jones on its own, as far back as both index 200-day reads exist.
+    tudor_years = {}
+    tudor_prev = {}
+    tudor_carry = None
+    tudor_shown = None
+    tudor_prev_raw = None
+    tudor_sessions = 0
+    for day, _ in spx:
+        if day > earlier_end:
+            break
+        spx_row = trend_row(spx, day, "price", cfg["slopeSessions"])
+        ndx_row = trend_row(ndx, day, "price", cfg["slopeSessions"])
+        raw = tudor({"spx": spx_row, "ndx": ndx_row}, rules, None, False)["lean"]
+        if raw is None and tudor_sessions == 0:
+            continue
+        shown_tud, _pending = slower_upgrade(tudor_shown, tudor_prev_raw, raw)
+        tudor_shown = shown_tud
+        tudor_prev_raw = raw
+        tudor_sessions += 1
+        year = str(day.year)
+        if year not in tudor_years:
+            tudor_years[year] = {"BULLISH": 0, "NEUTRAL": 0, "DEFENSIVE": 0, "NONE": 0, "flips": 0, "sessions": 0}
+            tudor_prev[year] = tudor_carry
+        key = shown_tud or "NONE"
+        tudor_years[year][key] += 1
+        tudor_years[year]["sessions"] += 1
+        if tudor_prev[year] is not None and tudor_prev[year] != key:
+            tudor_years[year]["flips"] += 1
+        tudor_prev[year] = key
+        tudor_carry = key
+
+    def marked(block):
+        flags = []
+        for name in ("druckenmiller", "tudor"):
+            row = block[name]
+            days = row["BULLISH"] + row["NEUTRAL"] + row["DEFENSIVE"] + row["NONE"]
+            if days and row["DEFENSIVE"] > days / 2:
+                flags.append(f"{name} defensive on more than half the days")
+            if row["flips"] > 25:
+                flags.append(f"{name} flipped more than 25 times")
+        return flags
+
+    years = {}
+    for year, block in year_counts.items():
+        years[year] = {
+            "counts": block,
+            "spxReturnPct": year_return(spx, int(year)),
+            "flags": marked(block),
+        }
+    tudor_report = {}
+    for year, row in tudor_years.items():
+        days = row["sessions"]
+        flags = []
+        if days and row["DEFENSIVE"] > days / 2:
+            flags.append("tudor defensive on more than half the days")
+        if row["flips"] > 25:
+            flags.append("tudor flipped more than 25 times")
+        tudor_report[year] = {"counts": row, "spxReturnPct": year_return(spx, int(year)), "flags": flags}
+
     hy_values.sort()
     mid = hy_values[len(hy_values) // 2] if hy_values else None
     print(json.dumps({
-        "sessions": len(sessions),
-        "fedMissing": fed_missing,
-        "counts": counts,
-        "votes": vote_counts,
-        "scores": score_counts,
-        "hy": None if not hy_values else {"min": hy_values[0], "median": mid, "max": hy_values[-1]},
-        "stressDays": stress_counts,
+        "window": {
+            "sessions": len(window),
+            "start": None if not window else window[0].isoformat(),
+            "end": None if not window else window[-1].isoformat(),
+            "fedMissing": fed_missing,
+            "oldRules": old_counts,
+            "newRules": new_counts,
+            "votes": vote_counts,
+            "scores": score_counts,
+            "hy": None if not hy_values else {"min": hy_values[0], "median": mid, "max": hy_values[-1]},
+            "stressDays": stress_counts,
+        },
+        "series": {
+            "spx": series_span(spx),
+            "ndx": series_span(ndx),
+            "dxy": series_span(dxy),
+            "hy": series_span(hy),
+            "two": series_span(two),
+            "real": series_span(real),
+            "dff": series_span(dff),
+            "walcl": series_span(walcl),
+        },
+        "earlier": {
+            "sessions": len(earlier_sessions),
+            "fedMissing": earlier_fed_missing,
+            "years": years,
+        },
+        "tudorFurther": tudor_report,
     }, indent=2))
 
 
@@ -1338,6 +1656,7 @@ def main() -> None:
         print(f"morning failed, left the last file: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc
     write_output(payload)
+    upsert_history(history_row(payload))
     print(f"wrote {OUTPUT.relative_to(ROOT)} session={payload['session']} colour={payload['regime']['colour']}")
 
 

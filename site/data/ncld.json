@@ -1,8 +1,8 @@
 {
-  "asOf": "2026-12-24",
+  "asOf": "2026-12-28",
   "asOfSource": "yahoo-price-match",
-  "fileDate": "2026-12-28",
-  "generatedAt": "2026-12-28T23:27:53Z",
+  "fileDate": "2026-12-29",
+  "generatedAt": "2026-12-29T03:19:24Z",
   "fund": {
     "id": "NCLD",
     "name": "Roundhill Neocloud ETF",
@@ -30,10 +30,10 @@
   "issuer": "Roundhill",
   "name": "Roundhill Neocloud ETF",
   "exchange": "NASDAQ",
-  "netAssets": 81782818.0,
+  "netAssets": 82271374.0,
   "sharesOutstanding": 6620000.0,
   "count": 18,
-  "source": "https://www.roundhillinvestments.com/assets/data/FilepointRoundhill.40RU.RU_Holdings_12242026.csv",
+  "source": "https://www.roundhillinvestments.com/assets/data/FilepointRoundhill.40RU.RU_Holdings_12282026.csv",
   "sourceLabel": "Roundhill daily holdings",
   "fundPage": "https://www.roundhillinvestments.com/etf/ncld/",
   "pageLabel": "Roundhill Neocloud ETF",
@@ -45,7 +45,7 @@
       "line": "equity",
       "kind": "price",
       "decimals": 2,
-      "weight": 27.04,
+      "weight": 27.23,
       "ccy": "USD",
       "symbol": "CRWV",
       "ticker": "CRWV",
@@ -72,7 +72,7 @@
         "dist": -30.6608
       },
       "viaSwap": true,
-      "swapWeight": 18.16,
+      "swapWeight": 18.29,
       "source": "yahoo"
     },
     {
@@ -81,7 +81,7 @@
       "line": "equity",
       "kind": "price",
       "decimals": 2,
-      "weight": 22.74,
+      "weight": 22.3,
       "ccy": "USD",
       "symbol": "NBIS",
       "ticker": "NBIS",
@@ -108,7 +108,7 @@
         "dist": -47.7205
       },
       "viaSwap": true,
-      "swapWeight": 15.65,
+      "swapWeight": 15.35,
       "source": "yahoo"
     },
     {
@@ -117,7 +117,7 @@
       "line": "equity",
       "kind": "price",
       "decimals": 2,
-      "weight": 7.95,
+      "weight": 7.87,
       "ccy": "USD",
       "symbol": "HUT",
       "ticker": "HUT",
@@ -151,7 +151,7 @@
       "line": "equity",
       "kind": "price",
       "decimals": 2,
-      "weight": 7.5,
+      "weight": 7.67,
       "ccy": "USD",
       "symbol": "RIOT",
       "ticker": "RIOT",
@@ -185,7 +185,7 @@
       "line": "equity",
       "kind": "price",
       "decimals": 2,
-      "weight": 6.26,
+      "weight": 6.33,
       "ccy": "USD",
       "symbol": "IREN",
       "ticker": "IREN",
@@ -219,7 +219,7 @@
       "line": "equity",
       "kind": "price",
       "decimals": 2,
-      "weight": 5.56,
+      "weight": 5.6,
       "ccy": "USD",
       "symbol": "WULF",
       "ticker": "WULF",
@@ -248,46 +248,12 @@
       "source": "yahoo"
     },
     {
-      "id": "GLXY",
-      "name": "Galaxy Digital Inc",
-      "line": "equity",
-      "kind": "price",
-      "decimals": 2,
-      "weight": 4.31,
-      "ccy": "USD",
-      "symbol": "GLXY",
-      "ticker": "GLXY",
-      "cusip": "36317J209",
-      "last": 10.65,
-      "lastDate": "2026-12-28",
-      "chg": {
-        "d1": -0.4673,
-        "w1": -2.114,
-        "m1": -7.872,
-        "ytd": -52.3703
-      },
-      "low52": 8.79,
-      "high52": 34.310001,
-      "spark": [23.07, 22.74, 23.02, 23.059999, 22.65, 22.15, 21.4, 20.084999, 20.33, 19.870001, 19.709999, 17.93, 18.25, 16.139999, 15.72, 15.76, 16.93, 15.29, 14.68, 15.68, 17.18, 19.09, 18.129999, 16.0, 14.59, 16.83, 13.97, 12.98, 13.66, 14.51, 14.11, 15.97, 15.18, 14.38, 13.14, 13.03, 13.32, 12.32, 11.22, 12.55, 11.55, 11.56, 11.69, 11.89, 12.68, 12.44, 11.78, 10.36, 9.91, 9.9, 10.79, 9.97, 9.15, 8.92, 8.79, 9.02, 10.48, 10.88, 10.41, 9.57, 9.83, 10.7, 10.65],
-      "sma50": {
-        "value": 12.91,
-        "above": false,
-        "dist": -17.4777
-      },
-      "sma200": {
-        "value": 21.82,
-        "above": false,
-        "dist": -51.187
-      },
-      "source": "yahoo"
-    },
-    {
       "id": "CORZ",
       "name": "Core Scientific Inc",
       "line": "equity",
       "kind": "price",
       "decimals": 2,
-      "weight": 4.23,
+      "weight": 4.28,
       "ccy": "USD",
       "symbol": "CORZ",
       "ticker": "CORZ",
@@ -316,12 +282,46 @@
       "source": "yahoo"
     },
     {
+      "id": "GLXY",
+      "name": "Galaxy Digital Inc",
+      "line": "equity",
+      "kind": "price",
+      "decimals": 2,
+      "weight": 4.26,
+      "ccy": "USD",
+      "symbol": "GLXY",
+      "ticker": "GLXY",
+      "cusip": "36317J209",
+      "last": 10.65,
+      "lastDate": "2026-12-28",
+      "chg": {
+        "d1": -0.4673,
+        "w1": -2.114,
+        "m1": -7.872,
+        "ytd": -52.3703
+      },
+      "low52": 8.79,
+      "high52": 34.310001,
+      "spark": [23.07, 22.74, 23.02, 23.059999, 22.65, 22.15, 21.4, 20.084999, 20.33, 19.870001, 19.709999, 17.93, 18.25, 16.139999, 15.72, 15.76, 16.93, 15.29, 14.68, 15.68, 17.18, 19.09, 18.129999, 16.0, 14.59, 16.83, 13.97, 12.98, 13.66, 14.51, 14.11, 15.97, 15.18, 14.38, 13.14, 13.03, 13.32, 12.32, 11.22, 12.55, 11.55, 11.56, 11.69, 11.89, 12.68, 12.44, 11.78, 10.36, 9.91, 9.9, 10.79, 9.97, 9.15, 8.92, 8.79, 9.02, 10.48, 10.88, 10.41, 9.57, 9.83, 10.7, 10.65],
+      "sma50": {
+        "value": 12.91,
+        "above": false,
+        "dist": -17.4777
+      },
+      "sma200": {
+        "value": 21.82,
+        "above": false,
+        "dist": -51.187
+      },
+      "source": "yahoo"
+    },
+    {
       "id": "APLD",
       "name": "Applied Digital Corp",
       "line": "equity",
       "kind": "price",
       "decimals": 2,
-      "weight": 3.89,
+      "weight": 3.92,
       "ccy": "USD",
       "symbol": "APLD",
       "ticker": "APLD",
@@ -355,7 +355,7 @@
       "line": "equity",
       "kind": "price",
       "decimals": 2,
-      "weight": 3.32,
+      "weight": 3.49,
       "ccy": "USD",
       "symbol": "CIFR",
       "ticker": "CIFR",
@@ -389,7 +389,7 @@
       "line": "equity",
       "kind": "price",
       "decimals": 2,
-      "weight": 2.33,
+      "weight": 2.25,
       "ccy": "USD",
       "symbol": "RUM",
       "ticker": "RUM",
@@ -423,7 +423,7 @@
       "line": "equity",
       "kind": "price",
       "decimals": 2,
-      "weight": 1.42,
+      "weight": 1.43,
       "ccy": "USD",
       "symbol": "CLSK",
       "ticker": "CLSK",
@@ -457,7 +457,7 @@
       "line": "equity",
       "kind": "price",
       "decimals": 2,
-      "weight": 1.08,
+      "weight": 1.07,
       "ccy": "USD",
       "symbol": "SHAZ",
       "ticker": "SHAZ",
@@ -525,31 +525,31 @@
       "line": "equity",
       "kind": "price",
       "decimals": 0,
-      "weight": 0.9,
+      "weight": 0.87,
       "ccy": "JPY",
       "symbol": "3778.T",
       "ticker": "3778 JP",
       "cusip": "B0JZCW1",
-      "last": 3020.0,
-      "lastDate": "2026-12-28",
+      "last": 3095.0,
+      "lastDate": "2026-12-29",
       "chg": {
-        "d1": -0.1653,
-        "w1": -1.7886,
-        "m1": 7.7802,
-        "ytd": 8.9136
+        "d1": 2.4834,
+        "w1": 1.1438,
+        "m1": 10.0249,
+        "ytd": 11.6184
       },
       "low52": 2465.346436,
       "high52": 4297.117676,
-      "spark": [3727.5, 3595.0, 3620.0, 4000.0, 3930.0, 3895.0, 3935.0, 3965.0, 3720.0, 3775.0, 3550.0, 3505.0, 3180.0, 3310.0, 3250.0, 3100.0, 3160.0, 2895.0, 2845.0, 2927.0, 2967.0, 3470.0, 3230.0, 3035.0, 2991.0, 2880.0, 2881.0, 2715.0, 2808.0, 3045.0, 3160.0, 3160.0, 3080.0, 2975.0, 2888.0, 2974.0, 2968.0, 2662.0, 2776.0, 2554.0, 2669.0, 2802.0, 2813.0, 2780.0, 2801.0, 2922.0, 2836.0, 2775.0, 2727.0, 2723.0, 2740.0, 2578.0, 2677.0, 2720.0, 2754.0, 2920.0, 2979.0, 3075.0, 3060.0, 3000.0, 3095.0, 3025.0, 3020.0],
+      "spark": [3595.0, 3620.0, 4000.0, 3930.0, 3895.0, 3935.0, 3965.0, 3720.0, 3775.0, 3550.0, 3505.0, 3180.0, 3310.0, 3250.0, 3100.0, 3160.0, 2895.0, 2845.0, 2927.0, 2967.0, 3470.0, 3230.0, 3035.0, 2991.0, 2880.0, 2881.0, 2715.0, 2808.0, 3045.0, 3160.0, 3160.0, 3080.0, 2975.0, 2888.0, 2974.0, 2968.0, 2662.0, 2776.0, 2554.0, 2669.0, 2802.0, 2813.0, 2780.0, 2801.0, 2922.0, 2836.0, 2775.0, 2727.0, 2723.0, 2740.0, 2578.0, 2677.0, 2720.0, 2754.0, 2920.0, 2979.0, 3075.0, 3060.0, 3000.0, 3095.0, 3025.0, 3020.0, 3095.0],
       "sma50": {
-        "value": 2924.0,
+        "value": 2920.0,
         "above": true,
-        "dist": 3.2853
+        "dist": 6.0062
       },
       "sma200": {
-        "value": 3137.0,
+        "value": 3138.0,
         "above": false,
-        "dist": -3.727
+        "dist": -1.3686
       },
       "source": "yahoo"
     },
@@ -559,22 +559,22 @@
       "line": "equity",
       "kind": "price",
       "decimals": 0,
-      "weight": 0.45,
+      "weight": 0.43,
       "ccy": "KRW",
       "symbol": "0158S0.KQ",
       "ticker": "0158S0 KS",
       "cusip": "C05M452",
-      "last": 49850.0,
-      "lastDate": "2026-12-28",
+      "last": 52300.0,
+      "lastDate": "2026-12-29",
       "chg": {
-        "d1": -3.7645,
-        "w1": -13.1533,
-        "m1": 15.2601,
+        "d1": 4.9147,
+        "w1": -9.8276,
+        "m1": 12.3523,
         "ytd": null
       },
       "low52": 43250.0,
       "high52": 94200.0,
-      "spark": [79900.0, 93600.0, 94200.0, 76700.0, 80600.0, 80600.0, 71100.0, 61500.0, 61100.0, 57000.0, 62800.0, 58700.0, 69800.0, 66800.0, 70300.0, 72500.0, 62500.0, 61900.0, 57500.0, 57100.0, 56300.0, 52700.0, 46100.0, 43550.0, 47000.0, 43700.0, 43250.0, 46550.0, 50400.0, 59700.0, 56900.0, 67200.0, 54200.0, 51400.0, 52300.0, 52300.0, 51600.0, 49050.0, 49050.0, 54100.0, 53900.0, 57900.0, 57400.0, 58000.0, 53800.0, 52000.0, 51800.0, 49850.0],
+      "spark": [79900.0, 93600.0, 94200.0, 76700.0, 80600.0, 80600.0, 71100.0, 61500.0, 61100.0, 57000.0, 62800.0, 58700.0, 69800.0, 66800.0, 70300.0, 72500.0, 62500.0, 61900.0, 57500.0, 57100.0, 56300.0, 52700.0, 46100.0, 43550.0, 47000.0, 43700.0, 43250.0, 46550.0, 50400.0, 59700.0, 56900.0, 67200.0, 54200.0, 51400.0, 52300.0, 52300.0, 51600.0, 49050.0, 49050.0, 54100.0, 53900.0, 57900.0, 57400.0, 58000.0, 53800.0, 52000.0, 51800.0, 49850.0, 52300.0],
       "sma50": null,
       "sma200": null,
       "source": "yahoo"
@@ -585,7 +585,7 @@
       "line": "mmf",
       "kind": "price",
       "decimals": 2,
-      "weight": 2.25,
+      "weight": 2.24,
       "ccy": null,
       "symbol": null,
       "ticker": "FGXXX",
@@ -610,7 +610,7 @@
       "line": "cash",
       "kind": "price",
       "decimals": 2,
-      "weight": -55.09,
+      "weight": -54.77,
       "ccy": null,
       "symbol": null,
       "ticker": "Cash&Other",
@@ -638,8 +638,8 @@
         "pct": 33.33
       },
       "weight": {
-        "pct": 40.05,
-        "eligibleWeight": 99.47
+        "pct": 40.53,
+        "eligibleWeight": 99.51
       }
     },
     "d200": {
@@ -650,7 +650,7 @@
       },
       "weight": {
         "pct": 0.0,
-        "eligibleWeight": 99.47
+        "eligibleWeight": 99.51
       }
     }
   },

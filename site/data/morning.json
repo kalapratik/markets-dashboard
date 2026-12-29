@@ -1,7 +1,7 @@
 {
   "session": "2026-12-28",
-  "generatedAt": "2026-12-29T02:14:41Z",
-  "generatedAtSydney": "29 Dec 2026 13:14 AEDT",
+  "generatedAt": "2026-12-29T03:20:14Z",
+  "generatedAtSydney": "29 Dec 2026 14:20 AEDT",
   "slopeSessions": 20,
   "regime": {
     "colour": "amber",
@@ -66,11 +66,11 @@
       "vote": 0
     },
     "dollar": {
-      "value": 106.06,
-      "asOf": "2026-12-24",
-      "d1Pct": -0.29,
-      "w1Pct": 0.01,
-      "change20dPct": 2.31,
+      "value": 106.4,
+      "asOf": "2026-12-28",
+      "d1Pct": 0.32,
+      "w1Pct": 0.1,
+      "change20dPct": 2.3,
       "vote": -1
     },
     "liquidity": {
@@ -228,16 +228,16 @@
         "kind": "yield"
       },
       {
-        "last": 106.06,
-        "asOf": "2026-12-24",
-        "sma50": 103.6862,
-        "sma200": 100.8451,
-        "slope50": 1.5526,
-        "slope200": 0.7338,
+        "last": 106.4,
+        "asOf": "2026-12-28",
+        "sma50": 103.7742,
+        "sma200": 100.8784,
+        "slope50": 1.5648,
+        "slope200": 0.7312,
         "rising200": true,
         "rising50": true,
-        "vs50pct": 2.29,
-        "vs200pct": 5.17,
+        "vs50pct": 2.53,
+        "vs200pct": 5.47,
         "id": "DXY",
         "name": "Dollar index",
         "kind": "price"
